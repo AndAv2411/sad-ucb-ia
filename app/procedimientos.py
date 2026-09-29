@@ -87,14 +87,19 @@ class RiesgoEntrada:
     descripcion: str
     categoria: str | None
     nivel: str | None
+    # Lo que el equipo ya decidió sobre el riesgo en 4.3 (2026-09-29). La detección aceptada es la que más
+    # cambia el procedimiento: baja pide evidencia más persuasiva (pruebas de detalle, confirmaciones).
+    deteccion: str | None = None
+    estrategia: str | None = None
+    comentarios: str | None = None
 
 
 def etiqueta(indice: int) -> str:
     return f"R{indice + 1}"
 
 
-def consultas_de_busqueda(riesgos: list[RiesgoEntrada]) -> list[str]:
-    consultas = [CONSULTA_BASE]
+def consultas_de_busqueda(riesgos: list[RiesgoEntrada], adicionales: list[str] | None = None) -> list[str]:
+    consultas = [CONSULTA_BASE, *(adicionales or [])]
     for r in riesgos:
         texto = compactar(r.descripcion)[:MAX_DESCRIPCION_RIESGO]
         consultas.append(f"{r.categoria}: {texto}" if r.categoria else texto)
@@ -102,9 +107,13 @@ def consultas_de_busqueda(riesgos: list[RiesgoEntrada]) -> list[str]:
 
 
 def recuperar_para(
-    repositorio: Repositorio, embebedor: Embebedor, riesgos: list[RiesgoEntrada], top_k: int
+    repositorio: Repositorio,
+    embebedor: Embebedor,
+    riesgos: list[RiesgoEntrada],
+    top_k: int,
+    adicionales: list[str] | None = None,
 ) -> list[FragmentoRecuperado]:
-    return recuperar(repositorio, embebedor, consultas_de_busqueda(riesgos), top_k)
+    return recuperar(repositorio, embebedor, consultas_de_busqueda(riesgos, adicionales), top_k)
 
 
 def armar_prompt(
@@ -113,12 +122,26 @@ def armar_prompt(
     existentes: list[str],
     maximo: int,
     por_riesgo: int,
+    secciones: list[str] | None = None,
 ) -> str:
     partes = ["RIESGOS EVALUADOS (matriz de riesgos):"]
     for i, r in enumerate(riesgos):
-        detalles = ", ".join(x for x in (r.categoria, f"nivel {r.nivel.lower()}" if r.nivel else None) if x)
+        detalles = ", ".join(
+            x
+            for x in (
+                r.categoria,
+                f"nivel {r.nivel.lower()}" if r.nivel else None,
+                f"detección aceptada {r.deteccion.lower()}" if r.deteccion else None,
+            )
+            if x
+        )
         descripcion = compactar(r.descripcion)[:MAX_DESCRIPCION_RIESGO]
         partes.append(f"[{etiqueta(i)}] {descripcion}" + (f" ({detalles})" if detalles else ""))
+        if r.estrategia:
+            partes.append(f"    Estrategia de control: {compactar(r.estrategia)[:MAX_DESCRIPCION_RIESGO]}")
+        if r.comentarios:
+            partes.append(f"    Comentarios: {compactar(r.comentarios)[:MAX_DESCRIPCION_RIESGO]}")
+    partes.extend(f"\n{s}" for s in secciones or [])
     partes.append("\nFRAGMENTOS NORMATIVOS:")
     partes.extend(f"[{referencia_de(f)}] {compactar(f.contenido)}" for f in fragmentos)
     if existentes:
@@ -129,9 +152,12 @@ def armar_prompt(
         "empezando por R1. Para cada uno: riesgo (la etiqueta, por ejemplo R1); procedimiento (una "
         "instrucción concreta que un auditor pueda ejecutar: qué revisar, sobre qué documentos o saldos, "
         f"a qué fecha); asercion (una de: {', '.join(ASERCIONES)}); referencia_nia (la norma de los "
-        "fragmentos que lo respalda, por ejemplo NIA 330); y justificacion (una oración: por qué ese "
-        "procedimiento responde a ese riesgo). Cuanto mayor sea el nivel del riesgo, más persuasiva "
-        "tiene que ser la evidencia que obtenga el procedimiento."
+        "fragmentos que lo respalda, por ejemplo NIA 330); y justificacion (una oración con tus palabras, "
+        "sin copiar el texto de arriba: por qué ese procedimiento responde a ese riesgo). Cuanto mayor "
+        "sea el nivel del riesgo, más persuasiva tiene que ser la evidencia que obtenga el procedimiento, y "
+        "cuanto más baja la detección aceptada, "
+        "más extensas las pruebas sustantivas. Si hay materialidad de desempeño o un muestreo ya diseñado, "
+        "úsalos para fijar umbrales o extensión."
     )
     return "\n".join(partes)
 

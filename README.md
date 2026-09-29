@@ -30,12 +30,20 @@ lo que dependa de la IA y todo lo demás sigue igual (degradación elegante).
 | `DELETE /ia/documentos/{id}` | Retira un documento de la base. Idempotente: `{"eliminados": 0}` si no tenía. |
 | `POST /ia/extraer-texto` | El texto de un cuestionario (PDF, `.docx` o `.xlsx`), sin guardar nada. El backend lo enmascara antes de pedir sugerencias. |
 | `POST /ia/sugerir-riesgos` | Punto 1 del candado: sugerencias de riesgos para 4.3 (ver abajo). No guarda nada. |
+| `POST /ia/sugerir-procedimientos` | Punto 2: procedimientos del programa de 5.1 para los riesgos de 4.3 (`app/procedimientos.py`). No guarda nada. |
 | `GET /health` | Estado del servicio, del modelo de embeddings y del modelo de lenguaje. |
 
 Un problema **del documento** responde 400, 413, 415 o 422 con `{"detail": "..."}` en español: el backend se lo
 muestra al usuario tal cual. Cualquier otra falla, el backend la trata como "servicio de IA no disponible".
 
-**Pendiente:** el punto 2, sugerencia de procedimientos en 5.1.
+Los dos puntos del candado están implementados. Desde el 2026-09-29 reciben además un `contexto` con lo que el
+equipo ya escribió (materialidad y cuentas, alcance, hallazgos, observaciones del revisor, muestreo), que
+`app/contexto.py` convierte en secciones rotuladas con un tope cada una. Cada consulta deja en el log cuántos tokens
+ocupó el prompt, y avisa si pasa del 80 % de la ventana: Ollama **no falla** si el prompt no entra, descarta el
+comienzo en silencio. En procedimientos, cada riesgo busca por su cuenta en la base de
+conocimientos, los riesgos se nombran R1, R2… en el prompt (un modelo chico copia mal los ids largos) y la aserción
+se restringe a las de la NIA 315 en el propio esquema JSON. El tope hacia el modelo es de **240 s**
+(`SAD_UCB_IA_LLM_TIMEOUT_SEGUNDOS`): con 120 s, una consulta de procedimientos en frío se cortaba.
 
 ### Sugerencia de riesgos (`app/sugerencias.py`)
 
@@ -103,3 +111,8 @@ uv run pytest                                       # todos: los de integración
 
 Los de integración usan la base real (crean un documento de prueba y lo borran), el modelo de embeddings real y
 Ollama. Se saltan solos si alguno no está disponible.
+
+**CI** (`.github/workflows/ci.yaml`, en cada push y PR a `main`): `uv sync --locked`, `ruff check`,
+`ruff format --check` y los tests unitarios. Los de integración no corren ahí, porque necesitan la base con el
+esquema del backend, el modelo de embeddings y Ollama con GPU. Construir la imagen Docker se sumará cuando exista
+el `Dockerfile` para Cloud Run.

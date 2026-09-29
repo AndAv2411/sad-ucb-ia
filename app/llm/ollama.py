@@ -1,11 +1,19 @@
 """Proveedor local: un modelo servido por Ollama, para la demostración sin depender de una cuenta de pago."""
 
 import json
+import logging
 from typing import Any
 
 import httpx
 
 from app.llm import ProveedorNoDisponible
+
+log = logging.getLogger("sad_ucb_ia")
+
+# Qué fracción de la ventana puede ocupar el prompt antes de avisar. Ollama **no falla** si el prompt no
+# entra: descarta el comienzo en silencio, y ahí están el rol y las reglas del sistema. Con el contexto
+# ampliado del 2026-09-29 (materialidad, alcance, hallazgos, observaciones) eso dejó de ser teórico.
+UMBRAL_AVISO_CONTEXTO = 0.8
 
 
 class ProveedorOllama:
@@ -41,7 +49,9 @@ class ProveedorOllama:
         try:
             respuesta = self._http.post("/api/chat", json=cuerpo)
             respuesta.raise_for_status()
-            contenido = respuesta.json()["message"]["content"]
+            datos = respuesta.json()
+            contenido = datos["message"]["content"]
+            self._registrar_tokens(datos)
             resultado = json.loads(contenido)
         except httpx.HTTPError as ex:
             raise ProveedorNoDisponible(f"Ollama no respondió: {ex}") from ex
@@ -50,6 +60,20 @@ class ProveedorOllama:
         if not isinstance(resultado, dict):
             raise ProveedorNoDisponible("Ollama devolvió JSON, pero no un objeto")
         return resultado
+
+    def _registrar_tokens(self, datos: dict[str, Any]) -> None:
+        entrada = datos.get("prompt_eval_count")
+        salida = datos.get("eval_count")
+        if not isinstance(entrada, int):
+            return
+        log.info("Ollama: %s tokens de entrada, %s de salida (ventana %s)", entrada, salida, self._contexto)
+        if entrada >= self._contexto * UMBRAL_AVISO_CONTEXTO:
+            log.warning(
+                "El prompt ocupó %s de %s tokens: queda poco para la respuesta y, si se pasa, Ollama "
+                "descarta el comienzo sin avisar. Conviene bajar los topes de contexto.",
+                entrada,
+                self._contexto,
+            )
 
     def precargar(self) -> None:
         """Una petición sin prompt carga el modelo en la GPU y lo deja ahí `mantener_cargado`.

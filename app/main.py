@@ -12,6 +12,7 @@ from typing import Annotated, Any
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 
+from app import contexto as contexto_proyecto
 from app import procedimientos
 from app.config import Configuracion
 from app.embeddings import Embebedor, EmbebedorFastembed
@@ -34,6 +35,14 @@ from app.sugerencias import (
 )
 
 log = logging.getLogger("sad_ucb_ia")
+# uvicorn configura solo sus propios loggers: sin esto, los INFO del servicio (cuántos fragmentos se
+# indexaron, cuántos tokens ocupó cada consulta) no aparecían en ninguna parte; solo se veían los WARNING.
+if not log.handlers:
+    _salida = logging.StreamHandler()
+    _salida.setFormatter(logging.Formatter("%(levelname)s:     %(message)s"))
+    log.addHandler(_salida)
+    log.setLevel(logging.INFO)
+    log.propagate = False
 
 
 class PerfilEntidad(BaseModel):
@@ -61,6 +70,7 @@ class SolicitudSugerirRiesgos(BaseModel):
     riesgos_existentes: list[str] = Field(default_factory=list, max_length=500)
     maximo: int = Field(default=5, ge=1, le=10)
     top_k: int = Field(default=5, ge=1, le=10)
+    contexto: contexto_proyecto.ContextoProyecto | None = None
 
 
 class RiesgoParaProcedimientos(BaseModel):
@@ -68,6 +78,9 @@ class RiesgoParaProcedimientos(BaseModel):
     descripcion: str = Field(min_length=1, max_length=5000)
     categoria: str | None = Field(default=None, max_length=60)
     nivel: str | None = Field(default=None, max_length=20)
+    deteccion: str | None = Field(default=None, max_length=20)
+    estrategia: str | None = Field(default=None, max_length=5000)
+    comentarios: str | None = Field(default=None, max_length=5000)
 
 
 class SolicitudSugerirProcedimientos(BaseModel):
@@ -77,6 +90,7 @@ class SolicitudSugerirProcedimientos(BaseModel):
     maximo: int = Field(default=6, ge=1, le=12)
     por_riesgo: int = Field(default=2, ge=1, le=4)
     top_k: int = Field(default=6, ge=1, le=10)
+    contexto: contexto_proyecto.ContextoProyecto | None = None
 
 
 def crear_app(
@@ -173,9 +187,15 @@ def crear_app(
             [Cuestionario(c.nombre, c.texto) for c in solicitud.cuestionarios],
         )
         fragmentos = recuperar(
-            repositorio, request.app.state.embebedor, consultas_de_busqueda(contexto), solicitud.top_k
+            repositorio,
+            request.app.state.embebedor,
+            consultas_de_busqueda(contexto, contexto_proyecto.consultas(solicitud.contexto)),
+            solicitud.top_k,
         )
-        usuario = armar_prompt(contexto, fragmentos, solicitud.riesgos_existentes, solicitud.maximo)
+        secciones, secciones_recortadas = contexto_proyecto.secciones(solicitud.contexto)
+        usuario = armar_prompt(
+            contexto, fragmentos, solicitud.riesgos_existentes, solicitud.maximo, secciones
+        )
         try:
             respuesta = llm.generar_json(SISTEMA, usuario, ESQUEMA)
         except ProveedorNoDisponible as ex:
@@ -198,7 +218,7 @@ def crear_app(
                 }
                 for f in fragmentos
             ],
-            "contexto_recortado": contexto.recortado,
+            "contexto_recortado": contexto.recortado or secciones_recortadas,
             "modelo": f"{llm.nombre}/{llm.modelo}",
             # Lo que se le mandó al modelo, tal cual y enmascarado: el backend lo guarda en rag_consulta_log.
             "prompt_usado": f"{SISTEMA}\n\n{usuario}",
@@ -212,13 +232,26 @@ def crear_app(
         llm = _llm_o_503(request)
         repositorio: Repositorio = request.app.state.repositorio
         riesgos = [
-            procedimientos.RiesgoEntrada(r.id, r.descripcion, r.categoria, r.nivel) for r in solicitud.riesgos
+            procedimientos.RiesgoEntrada(
+                r.id, r.descripcion, r.categoria, r.nivel, r.deteccion, r.estrategia, r.comentarios
+            )
+            for r in solicitud.riesgos
         ]
         fragmentos = procedimientos.recuperar_para(
-            repositorio, request.app.state.embebedor, riesgos, solicitud.top_k
+            repositorio,
+            request.app.state.embebedor,
+            riesgos,
+            solicitud.top_k,
+            contexto_proyecto.consultas(solicitud.contexto),
         )
+        secciones, secciones_recortadas = contexto_proyecto.secciones(solicitud.contexto)
         usuario = procedimientos.armar_prompt(
-            riesgos, fragmentos, solicitud.procedimientos_existentes, solicitud.maximo, solicitud.por_riesgo
+            riesgos,
+            fragmentos,
+            solicitud.procedimientos_existentes,
+            solicitud.maximo,
+            solicitud.por_riesgo,
+            secciones,
         )
         try:
             respuesta = llm.generar_json(procedimientos.SISTEMA, usuario, procedimientos.ESQUEMA)

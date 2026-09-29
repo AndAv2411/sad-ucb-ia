@@ -39,4 +39,8 @@ class Configuracion(BaseSettings):
     # ellos solo en cargar el modelo: por eso además se precarga al arrancar.
     llm_mantener_cargado: str = "30m"
     llm_precargar: bool = True
-    llm_timeout_segundos: float = 120.0
+    # Tope para la respuesta del modelo. 120 s alcanzaba para los riesgos (~60 s en caliente), pero los
+    # procedimientos de 5.1 piden hasta seis sugerencias (~90 s en caliente) y, si la precarga falló, la
+    # primera consulta suma ~40 s de carga: con 120 s se cortaba (2026-09-29). 240 s sigue por debajo del
+    # tope del backend (sad-ucb.ia.timeout-respuesta, 5 min), que es el que tiene que cortar último.
+    llm_timeout_segundos: float = 240.0

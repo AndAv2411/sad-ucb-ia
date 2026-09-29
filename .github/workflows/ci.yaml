@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # uv instala también el Python que pide pyproject.toml (3.12), así que no hace falta setup-python.
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.12'
+          enable-cache: true
+
+      - name: Instalar dependencias (exactas, según uv.lock)
+        run: uv sync --locked
+
+      # Sin --fix a propósito, igual que eslint en el frontend: en local corrige solo, acá tiene que reportar.
+      - name: Lint (ruff)
+        run: uv run ruff check app tests
+
+      - name: Formato (ruff format)
+        run: uv run ruff format --check app tests
+
+      # Solo los unitarios: usan dobles de la base, del modelo de embeddings y de Ollama. Los de integración
+      # necesitan PostgreSQL con el esquema del backend, descargar el modelo de embeddings y Ollama con
+      # llama3.1 (5 GB, GPU): no corren acá, y de todos modos se saltan solos si falta alguna de esas piezas.
+      - name: Tests unitarios (pytest)
+        run: uv run pytest -m "not integracion and not ollama"

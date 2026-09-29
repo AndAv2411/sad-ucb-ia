@@ -24,8 +24,10 @@ from app.repositorio import FragmentoRecuperado, Repositorio
 
 # Presupuesto de caracteres (~4 por token en español). Perfil ~450 tokens, cuestionarios ~900, fragmentos
 # ~5 × 150: con el prompt fijo quedan ~1.500 tokens para la respuesta, holgados para cinco sugerencias.
-MAX_CARACTERES_PERFIL = 1800
-MAX_CARACTERES_CUESTIONARIOS = 3600
+# Bajaron de 1.800 y 3.600 el 2026-09-29, para dejar lugar a las secciones de `contexto.py` (materialidad,
+# alcance, hallazgos, observaciones) sin pasar de la ventana de 4.096 tokens.
+MAX_CARACTERES_PERFIL = 1500
+MAX_CARACTERES_CUESTIONARIOS = 3000
 MAX_CARACTERES_CONSULTA = 400
 MAX_CONSULTAS = 8
 # Cuántos fragmentos de una misma norma pueden entrar. Sin tope, la NIA 315 —la más larga y la más
@@ -138,13 +140,15 @@ def recortar(perfil: str, cuestionarios: list[Cuestionario]) -> ContextoRecortad
     return ContextoRecortado(perfil, [resultado[i] for i in sorted(resultado)], recortado)
 
 
-def consultas_de_busqueda(contexto: ContextoRecortado) -> list[str]:
+def consultas_de_busqueda(contexto: ContextoRecortado, adicionales: list[str] | None = None) -> list[str]:
     """Textos con los que se busca en la base de conocimientos.
 
     No se busca con todo el contexto de una vez: el modelo de embeddings lee 128 subpalabras y el resto no
     influye en el vector. Se parte en trozos y cada uno hace su propia búsqueda; así una respuesta del
     cuestionario sobre inventarios trae normas de inventarios aunque esté al final del archivo."""
-    consultas = [CONSULTA_BASE]
+    # Las del contexto adicional (las cuentas materiales) van justo después del tema: son las más
+    # específicas, y el tope de consultas podría dejarlas afuera si fueran al final.
+    consultas = [CONSULTA_BASE, *(adicionales or [])]
     for texto in [contexto.perfil, *(c.texto for c in contexto.cuestionarios)]:
         consultas.extend(_trozos(texto, MAX_CARACTERES_CONSULTA))
     return consultas[:MAX_CONSULTAS]
@@ -177,7 +181,11 @@ def referencia_de(f: FragmentoRecuperado) -> str:
 
 
 def armar_prompt(
-    contexto: ContextoRecortado, fragmentos: list[FragmentoRecuperado], existentes: list[str], maximo: int
+    contexto: ContextoRecortado,
+    fragmentos: list[FragmentoRecuperado],
+    existentes: list[str],
+    maximo: int,
+    secciones: list[str] | None = None,
 ) -> str:
     partes = ["PERFIL DE LA ENTIDAD:", contexto.perfil or "(sin datos)"]
     partes.append("\nCUESTIONARIOS DE CONTROL INTERNO:")
@@ -185,6 +193,7 @@ def armar_prompt(
         partes.extend(f"[{c.nombre}]\n{c.texto}" for c in contexto.cuestionarios)
     else:
         partes.append("(no se subieron cuestionarios)")
+    partes.extend(f"\n{s}" for s in secciones or [])
     partes.append("\nFRAGMENTOS NORMATIVOS:")
     partes.extend(f"[{referencia_de(f)}] {compactar(f.contenido)}" for f in fragmentos)
     if existentes:
@@ -196,7 +205,10 @@ def armar_prompt(
         "ciclo o área, por ejemplo Ingresos, Cuentas por cobrar, Inventarios, Compras, Nómina, Tesorería, "
         "Activo fijo, Deuda o Control general); impacto y probabilidad de 1 (muy bajo) a 5 (muy alto); "
         "referencia_nia (la norma de los fragmentos que lo fundamenta, por ejemplo NIA 315); y justificacion "
-        "(máximo dos oraciones: qué dato del perfil o del cuestionario lo origina). Si el contexto no "
+        "(una o dos oraciones con tus palabras, sin copiar el texto de arriba: qué dato del proyecto lo "
+        "origina, y entre paréntesis de dónde sale: perfil, cuestionario, materialidad, hallazgo u "
+        "observación del revisor). Da prioridad a las "
+        "cuentas materiales; no sugieras riesgos de áreas fuera del alcance del encargo. Si el contexto no "
         "alcanza para fundamentar un riesgo, sugiere menos."
     )
     return "\n".join(partes)
