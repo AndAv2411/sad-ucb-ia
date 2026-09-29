@@ -1,0 +1,42 @@
+"""Configuración del servicio, leída de variables de entorno con el prefijo SAD_UCB_IA_."""
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Configuracion(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="SAD_UCB_IA_", env_file=".env", extra="ignore")
+
+    # --- Base de datos: la misma del backend. Este servicio es el único que escribe nia_fragmento. ---
+    database_url: str = "postgresql://postgres:postgres@localhost:5432/sad_ucb"
+
+    # --- Embeddings ---
+    # Independientes del proveedor del modelo de lenguaje a propósito: vectores de modelos distintos no son
+    # comparables, así que si salieran del proveedor, cambiar de Ollama a Gemini obligaría a reindexar toda la
+    # base de conocimientos. La columna es vector(384) y las NIA están en español: por eso este modelo
+    # multilingüe de 384 dimensiones y no all-MiniLM-L6-v2, entrenado casi solo en inglés (HANDOFF.md §7).
+    modelo_embeddings: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    dimension_embeddings: int = 384
+
+    # --- Fragmentación ---
+    # El modelo de embeddings lee hasta 128 subpalabras: lo que un fragmento tenga más allá no influye en su
+    # vector. 500 caracteres de texto normativo en español caben en esa ventana.
+    fragmento_max_caracteres: int = 500
+    fragmento_solapamiento: int = 100
+
+    # --- Documentos ---
+    max_tamano_bytes: int = 25 * 1024 * 1024  # el mismo tope que el backend para cualquier archivo
+
+    # --- Modelo de lenguaje ---
+    # "ollama" para la demostración local; el proveedor es intercambiable sin tocar el resto del servicio.
+    llm_proveedor: str = "ollama"
+    ollama_url: str = "http://localhost:11434"
+    ollama_modelo: str = "llama3.1:8b"
+    # 4.096 tokens: medido en el equipo de la demostración (GPU de 6 GB), con 8.192 el modelo no entra entero
+    # en la memoria de video, parte corre en CPU y el peor caso empeora de 65 s a 91 s (RNF-02).
+    llm_contexto: int = 4096
+    llm_temperatura: float = 0.2
+    # Cuánto tiempo queda el modelo cargado tras una consulta. La primera consulta en frío tardó 109 s, 40 de
+    # ellos solo en cargar el modelo: por eso además se precarga al arrancar.
+    llm_mantener_cargado: str = "30m"
+    llm_precargar: bool = True
+    llm_timeout_segundos: float = 120.0

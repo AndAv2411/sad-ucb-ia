@@ -1,0 +1,39 @@
+[project]
+name = "sad-ucb-ia"
+version = "0.1.0"
+description = "Servicio de IA del SAD-UCB: base de conocimientos (RAG) y consultas al modelo de lenguaje."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "python-multipart>=0.0.12",
+    "pydantic-settings>=2.6",
+    "psycopg[binary]>=3.2",
+    "pgvector>=0.3",
+    "fastembed>=0.4",
+    "pypdf>=5.1",
+    "python-docx>=1.1",
+    "httpx>=0.28",
+    "openpyxl>=3.1.5",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integracion: necesita PostgreSQL con pgvector (se salta si no hay base)",
+    "ollama: necesita Ollama corriendo con el modelo configurado (se salta si no está)",
+]

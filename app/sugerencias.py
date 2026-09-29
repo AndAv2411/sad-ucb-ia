@@ -1,0 +1,358 @@
+"""Punto 1 del candado pedagógico: sugerencia de riesgos para la matriz de la sub-fase 4.3.
+
+El flujo es RAG clásico —recuperar, aumentar, generar— con dos defensas alrededor del modelo de lenguaje:
+
+1. **Lo que entra está acotado.** El modelo corre con 4.096 tokens de contexto (medido para la GPU de la
+   demostración, ver README), así que el perfil y los cuestionarios se recortan con un presupuesto fijo y el
+   resto del contexto queda para los fragmentos normativos y la respuesta.
+2. **Lo que sale se depura.** El esquema JSON garantiza la forma, no el contenido: un 8B puede devolver un
+   impacto de 7, repetir un riesgo o citar una NIA que no se le entregó. `depurar` corrige lo que se puede
+   corregir y descarta lo demás, y una cita que no está entre los fragmentos recuperados se borra: la tesis
+   promete que la IA cita la norma que el estudiante puede abrir en el diccionario, no una que inventó.
+
+El servicio recibe el contexto **ya enmascarado** por el backend (ENTIDAD_01, CLIENTE_001...): los nombres
+reales nunca llegan acá, y por lo tanto tampoco al proveedor del modelo de lenguaje.
+"""
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from typing import Any
+
+from app.embeddings import Embebedor
+from app.repositorio import FragmentoRecuperado, Repositorio
+
+# Presupuesto de caracteres (~4 por token en español). Perfil ~450 tokens, cuestionarios ~900, fragmentos
+# ~5 × 150: con el prompt fijo quedan ~1.500 tokens para la respuesta, holgados para cinco sugerencias.
+MAX_CARACTERES_PERFIL = 1800
+MAX_CARACTERES_CUESTIONARIOS = 3600
+MAX_CARACTERES_CONSULTA = 400
+MAX_CONSULTAS = 8
+# Cuántos fragmentos de una misma norma pueden entrar. Sin tope, la NIA 315 —la más larga y la más
+# "parecida" a cualquier texto sobre riesgos— se lleva todos los lugares y el modelo no ve nada más.
+MAX_FRAGMENTOS_POR_NORMA = 2
+
+MAX_DESCRIPCION = 500
+MAX_CATEGORIA = 60  # riesgo.categoria es VARCHAR(60)
+MAX_REFERENCIA = 50  # riesgo.referencia_nia es VARCHAR(50)
+MAX_JUSTIFICACION = 600
+
+ETIQUETAS_PERFIL = {
+    "sector_economico": "Sector económico",
+    "actividad_principal": "Actividad principal",
+    "estructura_propiedad": "Estructura de propiedad",
+    "principales_clientes": "Principales clientes",
+    "marco_regulatorio": "Marco regulatorio",
+    "marco_normativo": "Marco normativo",
+    "factores_economicos": "Factores económicos actuales",
+    "objetivos_estrategias": "Objetivos y estrategias",
+}
+
+# Siempre se busca también por el tema en sí: si el perfil y los cuestionarios están casi vacíos, la
+# recuperación igual trae los párrafos de valoración del riesgo en vez de lo que se parezca a "S.A.".
+CONSULTA_BASE = (
+    "Identificación y valoración de los riesgos de incorrección material en los estados financieros y en "
+    "las afirmaciones, riesgo inherente y riesgo de control"
+)
+
+SISTEMA = (
+    "Eres un asistente de auditoría financiera que apoya a estudiantes universitarios en Bolivia. Sugieres "
+    "riesgos de incorrección material para la matriz de riesgos de un encargo, fundamentados en los "
+    "fragmentos de las Normas Internacionales de Auditoría (NIA) que se te entregan. Reglas: responde en "
+    "español; cita solo normas que aparezcan en los fragmentos entregados; no repitas los riesgos ya "
+    "registrados; los marcadores como ENTIDAD_01 o CLIENTE_001 son nombres ocultos a propósito: úsalos tal "
+    "cual y no inventes nombres reales. Tus sugerencias las revisa el estudiante, que decide si las acepta."
+)
+
+ESQUEMA = {
+    "type": "object",
+    "properties": {
+        "sugerencias": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "descripcion": {"type": "string"},
+                    "categoria": {"type": "string"},
+                    "impacto": {"type": "integer", "minimum": 1, "maximum": 5},
+                    "probabilidad": {"type": "integer", "minimum": 1, "maximum": 5},
+                    "referencia_nia": {"type": "string"},
+                    "justificacion": {"type": "string"},
+                },
+                "required": [
+                    "descripcion",
+                    "categoria",
+                    "impacto",
+                    "probabilidad",
+                    "referencia_nia",
+                    "justificacion",
+                ],
+            },
+        }
+    },
+    "required": ["sugerencias"],
+}
+
+
+@dataclass(frozen=True)
+class Cuestionario:
+    nombre: str
+    texto: str
+
+
+@dataclass(frozen=True)
+class ContextoRecortado:
+    perfil: str
+    cuestionarios: list[Cuestionario]
+    recortado: bool
+
+
+def texto_del_perfil(perfil: dict[str, str | None]) -> str:
+    lineas = [
+        f"{etiqueta}: {compactar(perfil[clave])}"
+        for clave, etiqueta in ETIQUETAS_PERFIL.items()
+        if perfil.get(clave) and compactar(perfil[clave])
+    ]
+    return "\n".join(lineas)
+
+
+def recortar(perfil: str, cuestionarios: list[Cuestionario]) -> ContextoRecortado:
+    """Aplica el presupuesto. Los cuestionarios se lo reparten en partes iguales, y lo que uno corto no usa
+    pasa a los demás: un cuestionario largo no deja sin lugar a los otros ciclos."""
+    recortado = len(perfil) > MAX_CARACTERES_PERFIL
+    perfil = perfil[:MAX_CARACTERES_PERFIL]
+
+    pendientes = sorted(
+        ((i, Cuestionario(c.nombre, _compactar_lineas(c.texto))) for i, c in enumerate(cuestionarios)),
+        key=lambda par: len(par[1].texto),
+    )
+    restante = MAX_CARACTERES_CUESTIONARIOS
+    resultado: dict[int, Cuestionario] = {}
+    for posicion, (i, c) in enumerate(pendientes):
+        cupo = restante // (len(pendientes) - posicion)
+        if len(c.texto) > cupo:
+            recortado = True
+            c = Cuestionario(c.nombre, c.texto[:cupo].rstrip() + " […]")
+        resultado[i] = c
+        restante -= min(len(c.texto), cupo)
+    return ContextoRecortado(perfil, [resultado[i] for i in sorted(resultado)], recortado)
+
+
+def consultas_de_busqueda(contexto: ContextoRecortado) -> list[str]:
+    """Textos con los que se busca en la base de conocimientos.
+
+    No se busca con todo el contexto de una vez: el modelo de embeddings lee 128 subpalabras y el resto no
+    influye en el vector. Se parte en trozos y cada uno hace su propia búsqueda; así una respuesta del
+    cuestionario sobre inventarios trae normas de inventarios aunque esté al final del archivo."""
+    consultas = [CONSULTA_BASE]
+    for texto in [contexto.perfil, *(c.texto for c in contexto.cuestionarios)]:
+        consultas.extend(_trozos(texto, MAX_CARACTERES_CONSULTA))
+    return consultas[:MAX_CONSULTAS]
+
+
+def recuperar(
+    repositorio: Repositorio, embebedor: Embebedor, consultas: list[str], top_k: int
+) -> list[FragmentoRecuperado]:
+    """Los `top_k` fragmentos más cercanos a cualquiera de las consultas, sin repetir y con tope por norma."""
+    mejores: dict[int, FragmentoRecuperado] = {}
+    for vector in embebedor.embeber(consultas):
+        for f in repositorio.buscar_similares(vector, top_k * 2):
+            if f.id not in mejores or f.distancia < mejores[f.id].distancia:
+                mejores[f.id] = f
+    elegidos: list[FragmentoRecuperado] = []
+    por_norma: dict[str, int] = {}
+    for f in sorted(mejores.values(), key=lambda f: f.distancia):
+        norma = referencia_de(f)
+        if por_norma.get(norma, 0) >= MAX_FRAGMENTOS_POR_NORMA:
+            continue
+        por_norma[norma] = por_norma.get(norma, 0) + 1
+        elegidos.append(f)
+        if len(elegidos) == top_k:
+            break
+    return elegidos
+
+
+def referencia_de(f: FragmentoRecuperado) -> str:
+    return (f.nia_referencia or f.titulo or f"documento {f.documento_id}").strip()
+
+
+def armar_prompt(
+    contexto: ContextoRecortado, fragmentos: list[FragmentoRecuperado], existentes: list[str], maximo: int
+) -> str:
+    partes = ["PERFIL DE LA ENTIDAD:", contexto.perfil or "(sin datos)"]
+    partes.append("\nCUESTIONARIOS DE CONTROL INTERNO:")
+    if contexto.cuestionarios:
+        partes.extend(f"[{c.nombre}]\n{c.texto}" for c in contexto.cuestionarios)
+    else:
+        partes.append("(no se subieron cuestionarios)")
+    partes.append("\nFRAGMENTOS NORMATIVOS:")
+    partes.extend(f"[{referencia_de(f)}] {compactar(f.contenido)}" for f in fragmentos)
+    if existentes:
+        partes.append("\nRIESGOS YA REGISTRADOS (no los repitas):")
+        partes.extend(f"- {compactar(r)[:200]}" for r in existentes[:15])
+    partes.append(
+        f"\nSugiere hasta {maximo} riesgos de incorrección material de esta entidad. Para cada uno: "
+        "descripcion (una oración concreta: qué puede estar mal y en qué cuenta o afirmación); categoria (el "
+        "ciclo o área, por ejemplo Ingresos, Cuentas por cobrar, Inventarios, Compras, Nómina, Tesorería, "
+        "Activo fijo, Deuda o Control general); impacto y probabilidad de 1 (muy bajo) a 5 (muy alto); "
+        "referencia_nia (la norma de los fragmentos que lo fundamenta, por ejemplo NIA 315); y justificacion "
+        "(máximo dos oraciones: qué dato del perfil o del cuestionario lo origina). Si el contexto no "
+        "alcanza para fundamentar un riesgo, sugiere menos."
+    )
+    return "\n".join(partes)
+
+
+def depurar(
+    respuesta: dict[str, Any],
+    fragmentos: list[FragmentoRecuperado],
+    existentes: list[str],
+    maximo: int,
+) -> list[dict[str, Any]]:
+    """Lo que devolvió el modelo, convertido en sugerencias que el backend puede guardar tal cual."""
+    crudas = respuesta.get("sugerencias")
+    if not isinstance(crudas, list):
+        return []
+    vistas = [raices(r) for r in existentes]
+    resultado: list[dict[str, Any]] = []
+    for s in crudas:
+        if not isinstance(s, dict):
+            continue
+        descripcion = compactar(_texto(s.get("descripcion")))[:MAX_DESCRIPCION]
+        propias = raices(descripcion)
+        if not descripcion or any(parecidas(propias, otra) for otra in vistas):
+            continue
+        vistas.append(propias)
+        categoria = compactar(_texto(s.get("categoria")))[:MAX_CATEGORIA]
+        resultado.append(
+            {
+                "descripcion": descripcion,
+                "categoria": (categoria[:1].upper() + categoria[1:]) or None,
+                "impacto": _escala(s.get("impacto")),
+                "probabilidad": _escala(s.get("probabilidad")),
+                "referencia_nia": citar(_texto(s.get("referencia_nia")), fragmentos),
+                "justificacion": compactar(_texto(s.get("justificacion")))[:MAX_JUSTIFICACION] or None,
+            }
+        )
+        if len(resultado) == maximo:
+            break
+    return resultado
+
+
+# Un riesgo repetido rara vez vuelve con las mismas palabras: "Saldos no confirmados con clientes" y
+# "Confirmación de saldos con clientes no realizada" son el mismo. Se comparan las raíces de las palabras con
+# contenido (sus primeras letras), y desde este parecido se considera repetido. Medido sobre respuestas reales
+# del modelo (2026-09-28): esos dos dan 0,90; dos riesgos distintos con la misma coletilla ("…lo que puede
+# afectar a la exactitud de las cuentas por cobrar") no pasan de 0,46.
+UMBRAL_REPETIDO = 0.7
+_LARGO_RAIZ = 6
+_VACIAS = {
+    "para",
+    "como",
+    "sobre",
+    "entre",
+    "desde",
+    "hasta",
+    "sin",
+    "con",
+    "por",
+    "que",
+    "del",
+    "las",
+    "los",
+    "una",
+    "uno",
+    "unos",
+    "unas",
+    "este",
+    "esta",
+    "estos",
+    "estas",
+    "debido",
+    "falta",
+}
+
+
+def raices(texto: str) -> set[str]:
+    palabras = _clave(texto).split()
+    return {p[:_LARGO_RAIZ] for p in palabras if len(p) > 3 and p not in _VACIAS}
+
+
+def parecidas(a: set[str], b: set[str]) -> bool:
+    if not a or not b:
+        return a == b
+    return len(a & b) / len(a | b) >= UMBRAL_REPETIDO
+
+
+_NIA = re.compile(r"\bNIA\s*-?\s*(\d{3})\b", re.IGNORECASE)
+
+
+def citar(referencia: str, fragmentos: list[FragmentoRecuperado]) -> str | None:
+    """La cita del modelo, solo si corresponde a un fragmento que se le entregó, y en forma canónica.
+
+    "NIA 315 (Revisada 2019), párrafo 12" queda en "NIA 315": el número de norma se comprueba contra lo
+    recuperado; el párrafo, no se puede, y un párrafo inventado es justo el tipo de cita falsa que un
+    estudiante copiaría sin mirar."""
+    if not referencia:
+        return None
+    permitidas: set[str] = set()
+    titulos: dict[str, str] = {}
+    for f in fragmentos:
+        for texto in (f.nia_referencia, f.titulo):
+            if texto:
+                permitidas.update(f"NIA {n}" for n in _NIA.findall(texto))
+        if f.titulo and not _NIA.search(f.titulo):
+            titulos[f.titulo.casefold()] = f.titulo
+    for numero in _NIA.findall(referencia):
+        if f"NIA {numero}" in permitidas:
+            return f"NIA {numero}"
+    for clave, titulo in titulos.items():
+        if clave in referencia.casefold():
+            return titulo[:MAX_REFERENCIA]
+    return None
+
+
+def _escala(valor: Any) -> int | None:
+    """Impacto o probabilidad de 1 a 5. Un número fuera de rango se acerca al borde; lo que no es número no
+    se inventa: queda vacío y el estudiante lo valora."""
+    if isinstance(valor, bool):
+        return None
+    try:
+        numero = round(float(valor))
+    except (TypeError, ValueError):
+        return None
+    return min(5, max(1, numero))
+
+
+def _texto(valor: Any) -> str:
+    return valor if isinstance(valor, str) else ""
+
+
+def compactar(texto: str | None) -> str:
+    return re.sub(r"\s+", " ", texto or "").strip()
+
+
+def _compactar_lineas(texto: str | None) -> str:
+    """Como `compactar`, pero conserva los saltos de línea: en un cuestionario, cada fila es una pregunta con
+    su respuesta, y juntarlas todas en un renglón le hace más difícil al modelo saber qué respondió qué."""
+    lineas = (re.sub(r"[ \t\r\f\v]+", " ", linea).strip() for linea in (texto or "").split("\n"))
+    return "\n".join(linea for linea in lineas if linea)
+
+
+def _clave(texto: str) -> str:
+    """Para comparar descripciones: sin tildes, mayúsculas ni puntuación."""
+    sin_tildes = unicodedata.normalize("NFKD", texto.casefold()).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", " ", sin_tildes).strip()
+
+
+def _trozos(texto: str, largo: int) -> list[str]:
+    texto = compactar(texto)
+    trozos = []
+    while texto:
+        if len(texto) <= largo:
+            trozos.append(texto)
+            break
+        corte = texto.rfind(" ", 0, largo)
+        corte = corte if corte > largo // 2 else largo
+        trozos.append(texto[:corte])
+        texto = texto[corte:].strip()
+    return trozos
