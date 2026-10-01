@@ -67,6 +67,9 @@ class ContextoProyecto(BaseModel):
     hallazgos: list[str] = Field(default_factory=list, max_length=100)
     observaciones: list[Observacion] = Field(default_factory=list, max_length=50)
     muestreo: Muestreo | None = None
+    # Desde 2026-09-30 el backend puede tener varios muestreos en 4.2 (uno por población): los manda en lista.
+    # `muestreo` queda por compatibilidad: si llegan los dos, van todos.
+    muestreos: list[Muestreo] = Field(default_factory=list, max_length=20)
 
 
 def secciones(contexto: ContextoProyecto | None) -> tuple[list[str], bool]:
@@ -114,8 +117,11 @@ def secciones(contexto: ContextoProyecto | None) -> tuple[list[str], bool]:
     if contexto.observaciones:
         texto = "\n".join(f"- [{o.subfase}] {_linea(o.comentario)}" for o in contexto.observaciones)
         bloques.append(("OBSERVACIONES DEL REVISOR", texto, MAX_OBSERVACIONES))
-    mu = contexto.muestreo
-    if mu and (mu.cuenta_examinada or mu.procedimiento or mu.tamano_muestra):
+    muestreos = ([contexto.muestreo] if contexto.muestreo else []) + contexto.muestreos
+    descritos = []
+    for mu in muestreos:
+        if not (mu.cuenta_examinada or mu.procedimiento or mu.tamano_muestra):
+            continue
         partes = [
             f"{rotulo}: {valor}"
             for rotulo, valor in (
@@ -129,7 +135,10 @@ def secciones(contexto: ContextoProyecto | None) -> tuple[list[str], bool]:
             )
             if valor
         ]
-        bloques.append(("MUESTREO YA DISEÑADO (4.2)", "\n".join(partes), MAX_MUESTREO))
+        descritos.append("\n".join(partes))
+    if descritos:
+        titulo = "MUESTREO YA DISEÑADO (4.2)" if len(descritos) == 1 else "MUESTREOS YA DISEÑADOS (4.2)"
+        bloques.append((titulo, "\n\n".join(descritos), MAX_MUESTREO))
 
     recortado = False
     salida = []

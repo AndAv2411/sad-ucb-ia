@@ -12,6 +12,7 @@ from app.sugerencias import (
     MAX_CARACTERES_CUESTIONARIOS,
     MAX_FRAGMENTOS_POR_NORMA,
     Cuestionario,
+    armar_prompt,
     citar,
     consultas_de_busqueda,
     depurar,
@@ -59,6 +60,34 @@ def test_una_sugerencia_bien_formada_pasa_tal_cual():
         "referencia_nia": "NIA 240",
         "justificacion": "El cuestionario indica que no se concilian las ventas.",
     }
+
+
+# Con ciclos en el proyecto, la matriz de 4.3 se lee por ciclo (2026-09-30): la categoría vuelve escrita como
+# el ciclo, para que el backend la encuentre por nombre, y una inventada queda vacía, sin crear otro ciclo.
+def test_con_ciclos_la_categoria_queda_escrita_como_el_ciclo_del_proyecto():
+    ciclos = ["Ventas e ingresos", "Nómina"]
+    [a, b] = depurar(
+        {
+            "sugerencias": [
+                _sugerencia(categoria="ventas e INGRESOS"),
+                _sugerencia(descripcion="Sueldos pagados a personal inexistente", categoria="Tesorería"),
+            ]
+        },
+        NORMAS,
+        [],
+        5,
+        ciclos,
+    )
+    assert a["categoria"] == "Ventas e ingresos"
+    assert b["categoria"] is None
+
+
+def test_con_ciclos_el_prompt_pide_elegir_uno_de_la_lista():
+    contexto = recortar("Sector: bebidas", [])
+    con = armar_prompt(contexto, NORMAS, [], 5, None, ["Ventas e ingresos", "Nómina"])
+    assert "copia exactamente uno de esta lista: Ventas e ingresos; Nómina" in con
+    assert "Activo fijo" in armar_prompt(contexto, NORMAS, [], 5)
+    assert "Activo fijo" not in con
 
 
 def test_una_nia_que_no_se_le_entrego_al_modelo_no_se_cita():

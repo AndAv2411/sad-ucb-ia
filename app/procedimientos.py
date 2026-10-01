@@ -1,4 +1,4 @@
-"""Punto 2 del candado pedagógico: procedimientos del programa de auditoría (5.1) para los riesgos de 4.3.
+"""Punto 2 del candado pedagógico: procedimientos del programa de auditoría (5.3) para los riesgos de 4.3.
 
 Mismo esquema que `sugerencias.py` —recuperar, aumentar, generar, depurar— y las mismas defensas.
 Lo propio de acá:

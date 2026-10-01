@@ -154,3 +154,19 @@ def test_montos_como_numero_json_tambien_valen():
         0
     ].endswith("Materialidad global: 1.965.926")
     assert Decimal("1") == Decimal(1)
+
+
+# Desde 2026-09-30 puede haber varios muestreos en 4.2 (uno por población): el backend los manda en lista.
+def test_varios_muestreos_entran_todos():
+    bloques, _ = secciones(
+        ContextoProyecto(
+            muestreos=[
+                {"cuenta_examinada": "Cuentas por cobrar", "tamano_muestra": 45},
+                {"cuenta_examinada": "Inventarios", "tamano_muestra": 30},
+            ]
+        )
+    )
+    muestreo = next(b for b in bloques if b.startswith("MUESTREOS"))
+    assert "Cuentas por cobrar" in muestreo
+    assert "Inventarios" in muestreo
+    assert "Tamaño de la muestra: 30" in muestreo

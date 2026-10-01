@@ -186,7 +186,21 @@ def armar_prompt(
     existentes: list[str],
     maximo: int,
     secciones: list[str] | None = None,
+    ciclos: list[str] | None = None,
 ) -> str:
+    # Con ciclos definidos en el proyecto (los de los cuestionarios y flujogramas), el riesgo se cuelga de
+    # uno de ellos: la matriz de 4.3 y su mapa de calor se leen por ciclo (pedido de auditoría, 2026-09-30).
+    if ciclos:
+        categoria = (
+            "categoria (el ciclo del proyecto al que pertenece: copia exactamente uno de esta lista: "
+            + "; ".join(ciclos[:30])
+            + "; si ninguno corresponde, déjala vacía)"
+        )
+    else:
+        categoria = (
+            "categoria (el ciclo o área, por ejemplo Ingresos, Cuentas por cobrar, Inventarios, Compras, "
+            "Nómina, Tesorería, Activo fijo, Deuda o Control general)"
+        )
     partes = ["PERFIL DE LA ENTIDAD:", contexto.perfil or "(sin datos)"]
     partes.append("\nCUESTIONARIOS DE CONTROL INTERNO:")
     if contexto.cuestionarios:
@@ -201,9 +215,8 @@ def armar_prompt(
         partes.extend(f"- {compactar(r)[:200]}" for r in existentes[:15])
     partes.append(
         f"\nSugiere hasta {maximo} riesgos de incorrección material de esta entidad. Para cada uno: "
-        "descripcion (una oración concreta: qué puede estar mal y en qué cuenta o afirmación); categoria (el "
-        "ciclo o área, por ejemplo Ingresos, Cuentas por cobrar, Inventarios, Compras, Nómina, Tesorería, "
-        "Activo fijo, Deuda o Control general); impacto y probabilidad de 1 (muy bajo) a 5 (muy alto); "
+        f"descripcion (una oración concreta: qué puede estar mal y en qué cuenta o afirmación); {categoria}; "
+        "impacto y probabilidad de 1 (muy bajo) a 5 (muy alto); "
         "referencia_nia (la norma de los fragmentos que lo fundamenta, por ejemplo NIA 315); y justificacion "
         "(una o dos oraciones con tus palabras, sin copiar el texto de arriba: qué dato del proyecto lo "
         "origina, y entre paréntesis de dónde sale: perfil, cuestionario, materialidad, hallazgo u "
@@ -219,8 +232,13 @@ def depurar(
     fragmentos: list[FragmentoRecuperado],
     existentes: list[str],
     maximo: int,
+    ciclos: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Lo que devolvió el modelo, convertido en sugerencias que el backend puede guardar tal cual."""
+    """Lo que devolvió el modelo, convertido en sugerencias que el backend puede guardar tal cual.
+
+    Con `ciclos`, la categoría queda escrita como el ciclo del proyecto con el que coincide (sin mirar tildes
+    ni mayúsculas), o vacía si el modelo inventó otra: el backend la busca por nombre."""
+    por_clave = {_clave(c): c for c in ciclos or []}
     crudas = respuesta.get("sugerencias")
     if not isinstance(crudas, list):
         return []
@@ -235,10 +253,14 @@ def depurar(
             continue
         vistas.append(propias)
         categoria = compactar(_texto(s.get("categoria")))[:MAX_CATEGORIA]
+        if ciclos:
+            categoria = por_clave.get(_clave(categoria), "")
+        else:
+            categoria = categoria[:1].upper() + categoria[1:]
         resultado.append(
             {
                 "descripcion": descripcion,
-                "categoria": (categoria[:1].upper() + categoria[1:]) or None,
+                "categoria": categoria or None,
                 "impacto": _escala(s.get("impacto")),
                 "probabilidad": _escala(s.get("probabilidad")),
                 "referencia_nia": citar(_texto(s.get("referencia_nia")), fragmentos),

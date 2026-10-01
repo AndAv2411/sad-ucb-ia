@@ -71,6 +71,8 @@ class SolicitudSugerirRiesgos(BaseModel):
     maximo: int = Field(default=5, ge=1, le=10)
     top_k: int = Field(default=5, ge=1, le=10)
     contexto: contexto_proyecto.ContextoProyecto | None = None
+    # Los ciclos de auditoría del proyecto: si hay, cada sugerencia se cuelga de uno (2026-09-30).
+    ciclos: list[str] = Field(default_factory=list, max_length=100)
 
 
 class RiesgoParaProcedimientos(BaseModel):
@@ -194,14 +196,16 @@ def crear_app(
         )
         secciones, secciones_recortadas = contexto_proyecto.secciones(solicitud.contexto)
         usuario = armar_prompt(
-            contexto, fragmentos, solicitud.riesgos_existentes, solicitud.maximo, secciones
+            contexto, fragmentos, solicitud.riesgos_existentes, solicitud.maximo, secciones, solicitud.ciclos
         )
         try:
             respuesta = llm.generar_json(SISTEMA, usuario, ESQUEMA)
         except ProveedorNoDisponible as ex:
             log.warning("Sugerencia de riesgos del proyecto %s: %s", solicitud.proyecto_id, ex)
             raise HTTPException(status_code=503, detail="El modelo de lenguaje no respondió.") from ex
-        sugerencias = depurar(respuesta, fragmentos, solicitud.riesgos_existentes, solicitud.maximo)
+        sugerencias = depurar(
+            respuesta, fragmentos, solicitud.riesgos_existentes, solicitud.maximo, solicitud.ciclos
+        )
         log.info(
             "Proyecto %s: %s sugerencias de riesgo (%s fragmentos)",
             solicitud.proyecto_id,
@@ -227,7 +231,7 @@ def crear_app(
 
     @app.post("/ia/sugerir-procedimientos")
     def sugerir_procedimientos(solicitud: SolicitudSugerirProcedimientos, request: Request) -> dict[str, Any]:
-        """Punto 2 del candado pedagógico: procedimientos del programa (5.1) para los riesgos de 4.3. Como
+        """Punto 2 del candado pedagógico: procedimientos del programa (5.3) para los riesgos de 4.3. Como
         /ia/sugerir-riesgos, **no guarda nada**, y con los mismos errores: 409 sin normas, 503 sin modelo."""
         llm = _llm_o_503(request)
         repositorio: Repositorio = request.app.state.repositorio
