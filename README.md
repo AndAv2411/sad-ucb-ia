@@ -102,6 +102,15 @@ De ahí salen tres ajustes de la configuración por defecto:
 El cuello de botella es generar la respuesta (10–13 tokens por segundo), no leer el contexto (0,2 s): acortar lo
 que se le pide al modelo es lo que más baja el tiempo.
 
+**Si tarda el triple** (medido el 2026-10-01): la GPU de la laptop tiene 6 GB, y un navegador con aceleración por
+hardware puede dejar al modelo sin lugar. Ollama lo reparte entonces entre GPU y CPU (`ollama ps` muestra, por
+ejemplo, `25%/75% CPU/GPU`) y genera a unos 4,5 tokens por segundo: una sugerencia de riesgos tardó 179 s en
+caliente, cerca del tope de 240 s del backend. Antes de una demostración: cerrar el navegador pesado o desactivarle
+la aceleración por hardware, reiniciar Ollama y comprobar que `ollama ps` diga `100% GPU`.
+
+Desde el mismo día las sugerencias de riesgo piden también `justificacion_nivel` (por qué ese impacto y esa
+probabilidad): la salida sube de ~600 a ~800 tokens, unos 15–20 s más con el modelo entero en la GPU.
+
 ## Tests
 
 ```bash

@@ -80,12 +80,14 @@ ESQUEMA = {
                     "probabilidad": {"type": "integer", "minimum": 1, "maximum": 5},
                     "referencia_nia": {"type": "string"},
                     "justificacion": {"type": "string"},
+                    "justificacion_nivel": {"type": "string"},
                 },
                 "required": [
                     "descripcion",
                     "categoria",
                     "impacto",
                     "probabilidad",
+                    "justificacion_nivel",
                     "referencia_nia",
                     "justificacion",
                 ],
@@ -216,7 +218,8 @@ def armar_prompt(
     partes.append(
         f"\nSugiere hasta {maximo} riesgos de incorrección material de esta entidad. Para cada uno: "
         f"descripcion (una oración concreta: qué puede estar mal y en qué cuenta o afirmación); {categoria}; "
-        "impacto y probabilidad de 1 (muy bajo) a 5 (muy alto); "
+        "impacto y probabilidad de 1 (muy bajo) a 5 (muy alto); justificacion_nivel (una oración: por qué "
+        "ese impacto y esa probabilidad, con un dato del proyecto); "
         "referencia_nia (la norma de los fragmentos que lo fundamenta, por ejemplo NIA 315); y justificacion "
         "(una o dos oraciones con tus palabras, sin copiar el texto de arriba: qué dato del proyecto lo "
         "origina, y entre paréntesis de dónde sale: perfil, cuestionario, materialidad, hallazgo u "
@@ -265,6 +268,12 @@ def depurar(
                 "probabilidad": _escala(s.get("probabilidad")),
                 "referencia_nia": citar(_texto(s.get("referencia_nia")), fragmentos),
                 "justificacion": compactar(_texto(s.get("justificacion")))[:MAX_JUSTIFICACION] or None,
+                # Por qué ese impacto y esa probabilidad (pedido del Dr. Mendoza, 2026-10-01): el
+                # estudiante la revisa y la guarda con el riesgo. Distinta de `justificacion`, que dice de
+                # dónde sale el riesgo.
+                "justificacion_nivel": (
+                    compactar(_texto(s.get("justificacion_nivel")))[:MAX_JUSTIFICACION] or None
+                ),
             }
         )
         if len(resultado) == maximo:

@@ -45,6 +45,12 @@ def test_cada_fuente_es_una_seccion_rotulada():
     assert "- [1.2 Naturaleza de la entidad] Considerar la consignación" in texto
 
 
+def test_el_enfoque_de_la_auditoria_entra_con_el_alcance():
+    """2.1 suma «Enfoque de la auditoría» (2026-10-01): también le sirve a la IA, y alcanza solo."""
+    con = "\n".join(secciones(_contexto(alcance={"enfoque_auditoria": "Basado en riesgos"}))[0])
+    assert "ALCANCE Y OBJETIVOS DEL ENCARGO (2.1):\nEnfoque de la auditoría: Basado en riesgos" in con
+
+
 def test_las_cuentas_van_de_mayor_a_menor_saldo_y_con_tope():
     muchas = [{"cuenta": f"Cuenta {i}", "saldo": str(i * 1000)} for i in range(1, 16)]
     bloques, _ = secciones(_contexto(materialidad={"moneda": "USD", "global": "1", "cuentas": muchas}))
@@ -100,7 +106,7 @@ def test_el_riesgo_lleva_su_deteccion_estrategia_y_comentarios_al_prompt():
         [riesgo], [], [], 4, 2, ["MATERIALIDAD (4.1):\nMaterialidad de desempeño: Bs 10"]
     )
     assert "[R1] Cartera incobrable (Cuentas por cobrar, nivel alto, detección aceptada bajo)" in prompt
-    assert "Estrategia de control: Confirmar saldos" in prompt
+    assert "Estrategia de auditoría: Confirmar saldos" in prompt
     assert "Comentarios: Sin conciliar" in prompt
     assert "Materialidad de desempeño: Bs 10" in prompt
 

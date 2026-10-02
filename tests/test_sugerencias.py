@@ -32,6 +32,7 @@ def _sugerencia(**campos):
         "probabilidad": 3,
         "referencia_nia": "NIA 240",
         "justificacion": "El cuestionario indica que no se concilian las ventas.",
+        "justificacion_nivel": "Las ventas son la cuenta más grande y el control falla seguido.",
     }
     return base | campos
 
@@ -59,7 +60,18 @@ def test_una_sugerencia_bien_formada_pasa_tal_cual():
         "probabilidad": 3,
         "referencia_nia": "NIA 240",
         "justificacion": "El cuestionario indica que no se concilian las ventas.",
+        "justificacion_nivel": "Las ventas son la cuenta más grande y el control falla seguido.",
     }
+
+
+def test_la_justificacion_del_nivel_se_pide_y_viaja_aparte_de_la_del_riesgo():
+    """Pedido del Dr. Mendoza (2026-10-01): justificar el nivel elegido, no solo de dónde sale el riesgo."""
+    contexto = recortar("Sector: bebidas", [])
+    assert "justificacion_nivel" in armar_prompt(contexto, NORMAS, [], 5)
+    [sin] = depurar({"sugerencias": [_sugerencia(justificacion_nivel="  ")]}, NORMAS, [], 5)
+    assert sin["justificacion_nivel"] is None
+    [larga] = depurar({"sugerencias": [_sugerencia(justificacion_nivel="x" * 2000)]}, NORMAS, [], 5)
+    assert len(larga["justificacion_nivel"]) == 600
 
 
 # Con ciclos en el proyecto, la matriz de 4.3 se lee por ciclo (2026-09-30): la categoría vuelve escrita como

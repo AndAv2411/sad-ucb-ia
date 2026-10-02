@@ -138,7 +138,7 @@ def armar_prompt(
         descripcion = compactar(r.descripcion)[:MAX_DESCRIPCION_RIESGO]
         partes.append(f"[{etiqueta(i)}] {descripcion}" + (f" ({detalles})" if detalles else ""))
         if r.estrategia:
-            partes.append(f"    Estrategia de control: {compactar(r.estrategia)[:MAX_DESCRIPCION_RIESGO]}")
+            partes.append(f"    Estrategia de auditoría: {compactar(r.estrategia)[:MAX_DESCRIPCION_RIESGO]}")
         if r.comentarios:
             partes.append(f"    Comentarios: {compactar(r.comentarios)[:MAX_DESCRIPCION_RIESGO]}")
     partes.extend(f"\n{s}" for s in secciones or [])

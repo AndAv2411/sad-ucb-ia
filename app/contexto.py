@@ -44,6 +44,8 @@ class Alcance(BaseModel):
     objetivo_principal: str | None = None
     objetivos_especificos: str | None = None
     alcance_trabajo: str | None = None
+    # Desde el 2026-10-01 (pedido del Dr. Mendoza): basado en riesgos, sustantivo, de cumplimiento...
+    enfoque_auditoria: str | None = None
 
 
 class Observacion(BaseModel):
@@ -95,13 +97,14 @@ def secciones(contexto: ContextoProyecto | None) -> tuple[list[str], bool]:
             )
         bloques.append(("MATERIALIDAD (4.1)", "\n".join(lineas), MAX_MATERIALIDAD))
     a = contexto.alcance
-    if a and (a.objetivo_principal or a.objetivos_especificos or a.alcance_trabajo):
+    if a and (a.objetivo_principal or a.objetivos_especificos or a.alcance_trabajo or a.enfoque_auditoria):
         partes = [
             f"{rotulo}: {_linea(valor)}"
             for rotulo, valor in (
                 ("Objetivo principal", a.objetivo_principal),
                 ("Objetivos específicos", a.objetivos_especificos),
                 ("Alcance del trabajo", a.alcance_trabajo),
+                ("Enfoque de la auditoría", a.enfoque_auditoria),
             )
             if valor and valor.strip()
         ]
