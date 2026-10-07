@@ -4,3 +4,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
+.claude
+CLAUDE.md
+
+# Documentación de trabajo y notas para Claude: viven solo en local, sincronizadas por OneDrive (decisión del
+# autor, 2026-10-04). El README.md sí se versiona.
+docs/

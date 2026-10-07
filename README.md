@@ -30,7 +30,7 @@ lo que dependa de la IA y todo lo demás sigue igual (degradación elegante).
 | `DELETE /ia/documentos/{id}` | Retira un documento de la base. Idempotente: `{"eliminados": 0}` si no tenía. |
 | `POST /ia/extraer-texto` | El texto de un cuestionario (PDF, `.docx` o `.xlsx`), sin guardar nada. El backend lo enmascara antes de pedir sugerencias. |
 | `POST /ia/sugerir-riesgos` | Punto 1 del candado: sugerencias de riesgos para 4.3 (ver abajo). No guarda nada. |
-| `POST /ia/sugerir-procedimientos` | Punto 2: procedimientos del programa de 5.1 para los riesgos de 4.3 (`app/procedimientos.py`). No guarda nada. |
+| `POST /ia/sugerir-procedimientos` | Punto 2: procedimientos del programa de auditoría (5.3; era la 5.1 hasta el 2026-09-30) para los riesgos de 4.3 (`app/procedimientos.py`). No guarda nada. |
 | `GET /health` | Estado del servicio, del modelo de embeddings y del modelo de lenguaje. |
 
 Un problema **del documento** responde 400, 413, 415 o 422 con `{"detail": "..."}` en español: el backend se lo
