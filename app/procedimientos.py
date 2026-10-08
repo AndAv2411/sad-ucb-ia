@@ -11,6 +11,10 @@ Lo propio de acá:
   riesgo enviado se descarta.
 - **La aserción es un valor cerrado** (las de la NIA 315) y se restringe en el propio esquema JSON. Si aun
   así llega otra cosa, queda vacía: el estudiante la elige.
+- **Ciclo o cuenta** (B7 del Dr. Mendoza, 2026-10-06): en el programa, cada procedimiento va en un
+  ciclo o en una cuenta, uno de los dos. El ciclo sale del riesgo (su `categoria`); para un riesgo
+  **sin ciclo** se le pide al modelo la cuenta contable que examina el procedimiento. Si no la da,
+  queda vacía y el estudiante la escribe.
 """
 
 from dataclasses import dataclass
@@ -41,6 +45,8 @@ ASERCIONES = [
 ]
 
 MAX_PROCEDIMIENTO = 1000
+# El largo de `procedimiento_auditoria.cuenta` (V52).
+MAX_CUENTA = 200
 MAX_DESCRIPCION_RIESGO = 300
 
 CONSULTA_BASE = (
@@ -70,6 +76,8 @@ ESQUEMA = {
                     "riesgo": {"type": "string"},
                     "procedimiento": {"type": "string"},
                     "asercion": {"type": "string", "enum": ASERCIONES},
+                    # No es obligatoria: solo se pide para los riesgos sin ciclo.
+                    "cuenta": {"type": "string"},
                     "referencia_nia": {"type": "string"},
                     "justificacion": {"type": "string"},
                 },
@@ -136,7 +144,8 @@ def armar_prompt(
             if x
         )
         descripcion = compactar(r.descripcion)[:MAX_DESCRIPCION_RIESGO]
-        partes.append(f"[{etiqueta(i)}] {descripcion}" + (f" ({detalles})" if detalles else ""))
+        sin_ciclo = "" if r.categoria else " [sin ciclo: indica la cuenta]"
+        partes.append(f"[{etiqueta(i)}] {descripcion}" + (f" ({detalles})" if detalles else "") + sin_ciclo)
         if r.estrategia:
             partes.append(f"    Estrategia de auditoría: {compactar(r.estrategia)[:MAX_DESCRIPCION_RIESGO]}")
         if r.comentarios:
@@ -151,7 +160,9 @@ def armar_prompt(
         f"\nPropón hasta {maximo} procedimientos en total, como máximo {por_riesgo} por riesgo, "
         "empezando por R1. Para cada uno: riesgo (la etiqueta, por ejemplo R1); procedimiento (una "
         "instrucción concreta que un auditor pueda ejecutar: qué revisar, sobre qué documentos o saldos, "
-        f"a qué fecha); asercion (una de: {', '.join(ASERCIONES)}); referencia_nia (la norma de los "
+        f"a qué fecha); asercion (una de: {', '.join(ASERCIONES)}); cuenta (solo para los riesgos marcados "
+        "«sin ciclo»: la cuenta contable de los estados financieros que examina el procedimiento, con su "
+        "nombre usual y sin código); referencia_nia (la norma de los "
         "fragmentos que lo respalda, por ejemplo NIA 330); y justificacion (una oración con tus palabras, "
         "sin copiar el texto de arriba: por qué ese procedimiento responde a ese riesgo). Cuanto mayor "
         "sea el nivel del riesgo, más persuasiva tiene que ser la evidencia que obtenga el procedimiento, y "
@@ -193,11 +204,14 @@ def depurar(
         asercion = s.get("asercion")
         justificacion = s.get("justificacion") if isinstance(s.get("justificacion"), str) else ""
         referencia = s.get("referencia_nia") if isinstance(s.get("referencia_nia"), str) else ""
+        # La cuenta solo vale para un riesgo sin ciclo: con ciclo, el procedimiento va en el ciclo del riesgo.
+        cuenta = s.get("cuenta") if isinstance(s.get("cuenta"), str) and not riesgo.categoria else ""
         resultado.append(
             {
                 "riesgo_id": riesgo.id,
                 "procedimiento": texto,
                 "asercion": asercion if asercion in ASERCIONES else None,
+                "cuenta": compactar(cuenta)[:MAX_CUENTA] or None,
                 "referencia_nia": citar(referencia, fragmentos),
                 "justificacion": compactar(justificacion)[:MAX_JUSTIFICACION] or None,
             }

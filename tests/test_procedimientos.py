@@ -84,6 +84,32 @@ def test_el_prompt_nombra_los_riesgos_por_etiqueta_y_con_su_nivel():
     assert "41" not in prompt
 
 
+def test_la_cuenta_solo_vale_para_un_riesgo_sin_ciclo():
+    sin_ciclo = [RiesgoEntrada(70, "Provisiones subestimadas", None, "ALTO")]
+    respuesta = {"sugerencias": [_p(cuenta="  Provisiones   para beneficios sociales ")]}
+    [s] = depurar(respuesta, sin_ciclo, NORMAS, [], 6, 2)
+    assert s["cuenta"] == "Provisiones para beneficios sociales"
+    # Con ciclo, el procedimiento va en el ciclo del riesgo: la cuenta se ignora.
+    [s] = depurar({"sugerencias": [_p(cuenta="Clientes")]}, RIESGOS, NORMAS, [], 6, 2)
+    assert s["cuenta"] is None
+
+
+def test_sin_cuenta_o_con_una_demasiado_larga():
+    sin_ciclo = [RiesgoEntrada(70, "Provisiones subestimadas", None, "ALTO")]
+    [s] = depurar({"sugerencias": [_p()]}, sin_ciclo, NORMAS, [], 6, 2)
+    assert s["cuenta"] is None
+    [s] = depurar({"sugerencias": [_p(cuenta="x" * 300)]}, sin_ciclo, NORMAS, [], 6, 2)
+    assert len(s["cuenta"]) == procedimientos.MAX_CUENTA
+
+
+def test_el_prompt_pide_la_cuenta_solo_para_los_riesgos_sin_ciclo():
+    riesgos = [*RIESGOS, RiesgoEntrada(70, "Provisiones subestimadas", None, "ALTO")]
+    prompt = armar_prompt(riesgos, NORMAS, [], 6, 2)
+    assert "[R3] Provisiones subestimadas (nivel alto) [sin ciclo: indica la cuenta]" in prompt
+    assert "[R1] Saldos de clientes no confirmados (Cuentas por cobrar, nivel alto)\n" in prompt
+    assert "cuenta" not in procedimientos.ESQUEMA["properties"]["sugerencias"]["items"]["required"]
+
+
 def test_el_esquema_restringe_la_asercion():
     item = procedimientos.ESQUEMA["properties"]["sugerencias"]["items"]["properties"]
     assert item["asercion"]["enum"] == procedimientos.ASERCIONES
