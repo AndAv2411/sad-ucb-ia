@@ -22,6 +22,18 @@ class FragmentoRecuperado:
     distancia: float  # distancia coseno: 0 es idéntico, 2 es opuesto
 
 
+@dataclass(frozen=True)
+class EstadoBase:
+    """Lo que hay en la base de conocimientos, para el administrador (2026-10-08).
+
+    `desactualizados` son los fragmentos de otro modelo de embeddings: sus vectores no se comparan con los del
+    modelo actual, así que la búsqueda los ignora hasta que se reindexen."""
+
+    documentos: int
+    fragmentos: int
+    desactualizados: int
+
+
 class Repositorio(Protocol):
     def reemplazar_fragmentos(
         self, documento_id: int, titulo: str, fragmentos: list[Fragmento], vectores: list[list[float]]
@@ -33,10 +45,18 @@ class Repositorio(Protocol):
 
     def contar_fragmentos(self) -> int: ...
 
+    def estado_base(self) -> EstadoBase: ...
+
 
 class RepositorioPostgres:
-    def __init__(self, database_url: str):
+    """Cada fragmento guarda el modelo de embeddings que hizo su vector (V54, 2026-10-08), y la búsqueda y el
+    conteo miran solo los del modelo actual. Sin esto, cambiar de modelo con la misma dimensión —al desplegar,
+    por ejemplo— dejaba la búsqueda comparando vectores incomparables, sin ningún error: devolvía cualquier
+    cosa."""
+
+    def __init__(self, database_url: str, modelo_embeddings: str):
         self._database_url = database_url
+        self._modelo = modelo_embeddings
 
     def _conectar(self) -> psycopg.Connection:
         conexion = psycopg.connect(self._database_url)
@@ -52,15 +72,16 @@ class RepositorioPostgres:
         if len(fragmentos) != len(vectores):
             raise ValueError("cada fragmento necesita su vector")
         filas = [
-            (documento_id, titulo, f.contenido, v, f.nia_referencia)
+            (documento_id, titulo, f.contenido, v, f.nia_referencia, self._modelo)
             for f, v in zip(fragmentos, vectores, strict=True)
         ]
         try:
             with self._conectar() as conexion, conexion.transaction(), conexion.cursor() as cursor:
                 cursor.execute("DELETE FROM nia_fragmento WHERE documento_id = %s", (documento_id,))
                 cursor.executemany(
-                    "INSERT INTO nia_fragmento (documento_id, titulo, contenido, embedding, nia_referencia) "
-                    "VALUES (%s, %s, %s, %s, %s)",
+                    "INSERT INTO nia_fragmento "
+                    "(documento_id, titulo, contenido, embedding, nia_referencia, modelo_embedding) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)",
                     filas,
                 )
         except psycopg.errors.ForeignKeyViolation as ex:
@@ -80,12 +101,24 @@ class RepositorioPostgres:
         with self._conectar() as conexion, conexion.cursor() as cursor:
             cursor.execute(
                 "SELECT id, documento_id, titulo, contenido, nia_referencia, embedding <=> %s::vector AS d "
-                "FROM nia_fragmento ORDER BY embedding <=> %s::vector LIMIT %s",
-                (vector, vector, limite),
+                "FROM nia_fragmento WHERE modelo_embedding = %s ORDER BY embedding <=> %s::vector LIMIT %s",
+                (vector, self._modelo, vector, limite),
             )
             return [FragmentoRecuperado(*fila) for fila in cursor.fetchall()]
 
     def contar_fragmentos(self) -> int:
+        """Solo los que la búsqueda puede usar: los del modelo actual."""
         with self._conectar() as conexion, conexion.cursor() as cursor:
-            cursor.execute("SELECT count(*) FROM nia_fragmento")
+            cursor.execute("SELECT count(*) FROM nia_fragmento WHERE modelo_embedding = %s", (self._modelo,))
             return cursor.fetchone()[0]
+
+    def estado_base(self) -> EstadoBase:
+        with self._conectar() as conexion, conexion.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(DISTINCT documento_id) FILTER (WHERE modelo_embedding = %s), "
+                "count(*) FILTER (WHERE modelo_embedding = %s), "
+                "count(*) FILTER (WHERE modelo_embedding IS DISTINCT FROM %s) FROM nia_fragmento",
+                (self._modelo, self._modelo, self._modelo),
+            )
+            documentos, fragmentos, desactualizados = cursor.fetchone()
+            return EstadoBase(documentos, fragmentos, desactualizados)

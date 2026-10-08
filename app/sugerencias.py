@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.embeddings import Embebedor
+from app.fragmentacion import PATRON_NIA
 from app.repositorio import FragmentoRecuperado, Repositorio
 
 # Presupuesto de caracteres (~4 por token en español). Perfil ~450 tokens, cuestionarios ~900, fragmentos
@@ -33,6 +34,22 @@ MAX_CONSULTAS = 8
 # Cuántos fragmentos de una misma norma pueden entrar. Sin tope, la NIA 315 —la más larga y la más
 # "parecida" a cualquier texto sobre riesgos— se lleva todos los lugares y el modelo no ve nada más.
 MAX_FRAGMENTOS_POR_NORMA = 2
+
+# Distancia coseno desde la que un fragmento ya no tiene que ver con la consulta y no se le entrega al modelo.
+# Medido el 2026-10-08 sobre la base de desarrollo (NIA 315, 320, 330 y 500, modelo multilingüe MiniLM): las
+# consultas del tema quedan entre 0,07 y 0,45; las armadas con texto del proyecto («la empresa no concilia las
+# cuentas bancarias…»), hasta 0,61; las ajenas al todo («receta de cocina», «campeonato de fútbol»), desde
+# 0,71. 0,65 corta lo ajeno sin perder lo del proyecto. **No detecta temas vecinos que la base no cubre**
+# (una NIIF o una ley quedan entre 0,32 y 0,56): eso no se puede distinguir con distancias, y se resuelve
+# con la base (B7c).
+UMBRAL_DISTANCIA = 0.65
+
+# Cuánto respaldo normativo tuvo la consulta (2026-10-08): la IA responde igual sin base, con lo del proyecto,
+# y la pantalla lo avisa. `BASE_VACIA`: no hay ningún documento incorporado (o solo de otro modelo de
+# embeddings); `SIN_FRAGMENTOS_RELEVANTES`: hay, pero ninguno pasó el umbral.
+RESPALDO_NORMATIVO = "NORMATIVO"
+RESPALDO_BASE_VACIA = "BASE_VACIA"
+RESPALDO_SIN_RELEVANTES = "SIN_FRAGMENTOS_RELEVANTES"
 
 MAX_DESCRIPCION = 500
 MAX_CATEGORIA = 60  # riesgo.categoria es VARCHAR(60)
@@ -65,6 +82,23 @@ SISTEMA = (
     "registrados; los marcadores como ENTIDAD_01 o CLIENTE_001 son nombres ocultos a propósito: úsalos tal "
     "cual y no inventes nombres reales. Tus sugerencias las revisa el estudiante, que decide si las acepta."
 )
+
+# Sin fragmentos (2026-10-08): el modelo sugiere con lo del proyecto, sin citar. Las citas se borrarían igual
+# en `citar`, pero pedirlas sin fragmentos invita a inventarlas.
+SISTEMA_SIN_NORMAS = (
+    "Eres un asistente de auditoría financiera que apoya a estudiantes universitarios en Bolivia. Sugieres "
+    "riesgos de incorrección material para la matriz de riesgos de un encargo, fundamentados en los "
+    "datos del proyecto que se te entregan. Esta vez no hay fragmentos normativos disponibles. Reglas: "
+    "responde en español; no cites normas ni párrafos (deja referencia_nia vacía); no repitas los riesgos "
+    "ya registrados; los marcadores como ENTIDAD_01 o CLIENTE_001 son nombres ocultos a propósito: úsalos "
+    "tal cual y no inventes nombres reales. Tus sugerencias las revisa el estudiante, que decide si las "
+    "acepta."
+)
+
+
+def sistema(fragmentos: list) -> str:
+    return SISTEMA if fragmentos else SISTEMA_SIN_NORMAS
+
 
 ESQUEMA = {
     "type": "object",
@@ -159,10 +193,13 @@ def consultas_de_busqueda(contexto: ContextoRecortado, adicionales: list[str] | 
 def recuperar(
     repositorio: Repositorio, embebedor: Embebedor, consultas: list[str], top_k: int
 ) -> list[FragmentoRecuperado]:
-    """Los `top_k` fragmentos más cercanos a cualquiera de las consultas, sin repetir y con tope por norma."""
+    """Los `top_k` fragmentos más cercanos a cualquiera de las consultas, sin repetir, con tope por norma y
+    sin los que quedan más allá de `UMBRAL_DISTANCIA`."""
     mejores: dict[int, FragmentoRecuperado] = {}
     for vector in embebedor.embeber(consultas):
         for f in repositorio.buscar_similares(vector, top_k * 2):
+            if f.distancia > UMBRAL_DISTANCIA:
+                continue
             if f.id not in mejores or f.distancia < mejores[f.id].distancia:
                 mejores[f.id] = f
     elegidos: list[FragmentoRecuperado] = []
@@ -211,7 +248,10 @@ def armar_prompt(
         partes.append("(no se subieron cuestionarios)")
     partes.extend(f"\n{s}" for s in secciones or [])
     partes.append("\nFRAGMENTOS NORMATIVOS:")
-    partes.extend(f"[{referencia_de(f)}] {compactar(f.contenido)}" for f in fragmentos)
+    if fragmentos:
+        partes.extend(f"[{referencia_de(f)}] {compactar(f.contenido)}" for f in fragmentos)
+    else:
+        partes.append("(no hay: fundamenta cada riesgo en los datos del proyecto)")
     if existentes:
         partes.append("\nRIESGOS YA REGISTRADOS (no los repitas):")
         partes.extend(f"- {compactar(r)[:200]}" for r in existentes[:15])
@@ -220,7 +260,12 @@ def armar_prompt(
         f"descripcion (una oración concreta: qué puede estar mal y en qué cuenta o afirmación); {categoria}; "
         "impacto y probabilidad de 1 (muy bajo) a 5 (muy alto); justificacion_nivel (una oración: por qué "
         "ese impacto y esa probabilidad, con un dato del proyecto); "
-        "referencia_nia (la norma de los fragmentos que lo fundamenta, por ejemplo NIA 315); y justificacion "
+        + (
+            "referencia_nia (la norma de los fragmentos que lo fundamenta, por ejemplo NIA 315); "
+            if fragmentos
+            else "referencia_nia (déjala vacía: no hay fragmentos normativos); "
+        )
+        + "y justificacion "
         "(una o dos oraciones con tus palabras, sin copiar el texto de arriba: qué dato del proyecto lo "
         "origina, y entre paréntesis de dónde sale: perfil, cuestionario, materialidad, hallazgo u "
         "observación del revisor). Da prioridad a las "
@@ -326,7 +371,7 @@ def parecidas(a: set[str], b: set[str]) -> bool:
     return len(a & b) / len(a | b) >= UMBRAL_REPETIDO
 
 
-_NIA = re.compile(r"\bNIA\s*-?\s*(\d{3})\b", re.IGNORECASE)
+_NIA = PATRON_NIA
 
 
 def citar(referencia: str, fragmentos: list[FragmentoRecuperado]) -> str | None:

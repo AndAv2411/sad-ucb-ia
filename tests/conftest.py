@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app.config import Configuracion
 from app.errores import DocumentoInexistente
 from app.main import crear_app
-from app.repositorio import FragmentoRecuperado
+from app.repositorio import EstadoBase, FragmentoRecuperado
 
 
 def docx_con(*parrafos: str, tabla: list[list[str]] | None = None) -> bytes:
@@ -92,6 +92,12 @@ class RepositorioFalso:
 
     def contar_fragmentos(self):
         return len(self.recuperables) + sum(len(v) for v in self.fragmentos.values())
+
+    desactualizados = 0
+
+    def estado_base(self):
+        documentos = {f.documento_id for f in self.recuperables} | set(self.fragmentos)
+        return EstadoBase(len(documentos), self.contar_fragmentos(), self.desactualizados)
 
 
 def fragmento(id, referencia, contenido="texto normativo", documento_id=None, distancia=0.3, titulo=None):

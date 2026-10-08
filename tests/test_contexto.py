@@ -176,3 +176,28 @@ def test_varios_muestreos_entran_todos():
     assert "Cuentas por cobrar" in muestreo
     assert "Inventarios" in muestreo
     assert "Tamaño de la muestra: 30" in muestreo
+
+
+def test_los_asuntos_clave_entran_con_sus_tres_campos_y_buscan_por_su_titulo():
+    contexto = ContextoProyecto.model_validate(
+        {
+            "asuntos_clave": [
+                {
+                    "titulo": "Reconocimiento de ingresos",
+                    "practica_empresa": "Reconoce al facturar.",
+                    "respuesta_auditor": "Prueba de corte.",
+                },
+                {"titulo": "Partes relacionadas"},
+            ]
+        }
+    )
+    [seccion], recortado = secciones(contexto)
+    assert seccion.startswith("ASUNTOS CLAVE DE AUDITORÍA (5.1):")
+    assert "- Reconocimiento de ingresos" in seccion
+    assert "Lo que hace la empresa: Reconoce al facturar." in seccion
+    assert "Lo que hará el auditor: Prueba de corte." in seccion
+    assert "Lo que dice la norma" not in seccion
+    assert recortado is False
+    assert consultas(contexto) == [
+        "Procedimientos de auditoría para Reconocimiento de ingresos; Partes relacionadas"
+    ]

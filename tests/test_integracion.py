@@ -58,7 +58,7 @@ def _vectores(n):
 @pytest.mark.skipif(not _hay_base(), reason="no hay PostgreSQL con el esquema del backend")
 class TestRepositorioPostgres:
     def test_reemplaza_los_fragmentos_de_forma_atomica(self, documento_de_prueba):
-        repo = RepositorioPostgres(CONFIG.database_url)
+        repo = RepositorioPostgres(CONFIG.database_url, CONFIG.modelo_embeddings)
         tres = [Fragmento(f"fragmento {i}", "NIA 315") for i in range(3)]
         assert repo.reemplazar_fragmentos(documento_de_prueba, "Prueba", tres, _vectores(3)) == 3
         uno = [Fragmento("nuevo", "NIA 330")]
@@ -73,7 +73,7 @@ class TestRepositorioPostgres:
     def test_si_la_reindexacion_falla_quedan_los_fragmentos_anteriores(self, documento_de_prueba):
         """La garantía del contrato: Spring conserva `fragmentos_ia` si falla, así que la base tiene que
         seguir teniendo exactamente esos fragmentos."""
-        repo = RepositorioPostgres(CONFIG.database_url)
+        repo = RepositorioPostgres(CONFIG.database_url, CONFIG.modelo_embeddings)
         repo.reemplazar_fragmentos(documento_de_prueba, "Prueba", [Fragmento("original", None)], _vectores(1))
         vector_invalido = [[0.1] * 10]  # dimensión equivocada: falla al insertar, después del DELETE
         with pytest.raises(psycopg.Error):
@@ -91,12 +91,12 @@ class TestRepositorioPostgres:
 
     def test_un_documento_inexistente_se_reconoce(self):
         with pytest.raises(DocumentoInexistente):
-            RepositorioPostgres(CONFIG.database_url).reemplazar_fragmentos(
+            RepositorioPostgres(CONFIG.database_url, CONFIG.modelo_embeddings).reemplazar_fragmentos(
                 -1, "x", [Fragmento("x", None)], _vectores(1)
             )
 
     def test_eliminar_devuelve_cuantos_borro_y_es_idempotente(self, documento_de_prueba):
-        repo = RepositorioPostgres(CONFIG.database_url)
+        repo = RepositorioPostgres(CONFIG.database_url, CONFIG.modelo_embeddings)
         repo.reemplazar_fragmentos(
             documento_de_prueba, "P", [Fragmento("a", None), Fragmento("b", None)], _vectores(2)
         )
@@ -106,7 +106,7 @@ class TestRepositorioPostgres:
     def test_buscar_trae_primero_el_mas_cercano_por_coseno(self, documento_de_prueba):
         """Con vectores hechos a mano: el operador <=> es distancia coseno, así que el fragmento con la
         misma dirección que la consulta queda primero y a distancia ~0, aunque la base tenga otros."""
-        repo = RepositorioPostgres(CONFIG.database_url)
+        repo = RepositorioPostgres(CONFIG.database_url, CONFIG.modelo_embeddings)
         cerca = [1.0] * 192 + [0.0] * 192
         lejos = [0.0] * 192 + [1.0] * 192
         repo.reemplazar_fragmentos(
@@ -120,6 +120,24 @@ class TestRepositorioPostgres:
         assert propios[0].distancia == pytest.approx(0, abs=1e-6)
         assert propios[0].nia_referencia == "NIA 999"
         assert repo.contar_fragmentos() >= 2
+
+    def test_los_fragmentos_de_otro_modelo_no_se_buscan_ni_se_cuentan(self, documento_de_prueba):
+        """V54 (2026-10-08): vectores de otro modelo de embeddings no son comparables, aunque tengan la misma
+        dimensión. La búsqueda los ignora y el estado de la base los cuenta como desactualizados."""
+        actual = RepositorioPostgres(CONFIG.database_url, CONFIG.modelo_embeddings)
+        otro = RepositorioPostgres(CONFIG.database_url, "otro-modelo-de-prueba")
+        antes = actual.estado_base()
+        otro.reemplazar_fragmentos(
+            documento_de_prueba, "P", [Fragmento("de otro modelo", None)], _vectores(1)
+        )
+        propios = [
+            f for f in actual.buscar_similares(_vectores(1)[0], 1000) if f.documento_id == documento_de_prueba
+        ]
+        assert propios == []
+        despues = actual.estado_base()
+        assert despues.fragmentos == antes.fragmentos
+        assert despues.desactualizados == antes.desactualizados + 1
+        assert actual.contar_fragmentos() == despues.fragmentos
 
 
 @pytest.mark.integracion

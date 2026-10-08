@@ -65,6 +65,22 @@ SISTEMA = (
     "propósito: úsalos tal cual. El estudiante revisa tus sugerencias y decide si las acepta."
 )
 
+# Sin fragmentos (2026-10-08), igual que en las sugerencias de riesgo.
+SISTEMA_SIN_NORMAS = (
+    "Eres un asistente de auditoría financiera que apoya a estudiantes universitarios en Bolivia a "
+    "armar el programa de auditoría. Para cada riesgo de incorrección material propones "
+    "procedimientos de auditoría concretos que respondan a ese riesgo, fundamentados en los datos del "
+    "proyecto que se te entregan. Esta vez no hay fragmentos normativos disponibles. Reglas: responde en "
+    "español; no cites normas (deja referencia_nia vacía); no repitas los procedimientos que el programa "
+    "ya tiene; los marcadores como ENTIDAD_01 son nombres ocultos a propósito: úsalos tal cual. El "
+    "estudiante revisa tus sugerencias y decide si las acepta."
+)
+
+
+def sistema(fragmentos: list) -> str:
+    return SISTEMA if fragmentos else SISTEMA_SIN_NORMAS
+
+
 ESQUEMA = {
     "type": "object",
     "properties": {
@@ -152,7 +168,10 @@ def armar_prompt(
             partes.append(f"    Comentarios: {compactar(r.comentarios)[:MAX_DESCRIPCION_RIESGO]}")
     partes.extend(f"\n{s}" for s in secciones or [])
     partes.append("\nFRAGMENTOS NORMATIVOS:")
-    partes.extend(f"[{referencia_de(f)}] {compactar(f.contenido)}" for f in fragmentos)
+    if fragmentos:
+        partes.extend(f"[{referencia_de(f)}] {compactar(f.contenido)}" for f in fragmentos)
+    else:
+        partes.append("(no hay: fundamenta cada procedimiento en los datos del proyecto)")
     if existentes:
         partes.append("\nPROCEDIMIENTOS QUE EL PROGRAMA YA TIENE (no los repitas):")
         partes.extend(f"- {compactar(p)[:200]}" for p in existentes[:20])
@@ -162,8 +181,13 @@ def armar_prompt(
         "instrucción concreta que un auditor pueda ejecutar: qué revisar, sobre qué documentos o saldos, "
         f"a qué fecha); asercion (una de: {', '.join(ASERCIONES)}); cuenta (solo para los riesgos marcados "
         "«sin ciclo»: la cuenta contable de los estados financieros que examina el procedimiento, con su "
-        "nombre usual y sin código); referencia_nia (la norma de los "
-        "fragmentos que lo respalda, por ejemplo NIA 330); y justificacion (una oración con tus palabras, "
+        "nombre usual y sin código); "
+        + (
+            "referencia_nia (la norma de los fragmentos que lo respalda, por ejemplo NIA 330); "
+            if fragmentos
+            else "referencia_nia (déjala vacía: no hay fragmentos normativos); "
+        )
+        + "y justificacion (una oración con tus palabras, "
         "sin copiar el texto de arriba: por qué ese procedimiento responde a ese riesgo). Cuanto mayor "
         "sea el nivel del riesgo, más persuasiva tiene que ser la evidencia que obtenga el procedimiento, y "
         "cuanto más baja la detección aceptada, "

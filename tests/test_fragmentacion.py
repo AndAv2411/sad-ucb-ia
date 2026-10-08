@@ -107,6 +107,16 @@ def test_reconoce_las_variantes_de_escritura():
     assert fragmentar("Conforme a la NIA-ES 500.", "g.docx", 500, 100)[0].nia_referencia == "NIA 500"
 
 
+def test_el_nombre_del_archivo_con_guiones_bajos_tambien_nombra_la_norma():
+    """«NIA_ES_320.pdf» no se reconocía (2026-10-08): sus fragmentos quedaban con la NIA que más
+    mencionaban."""
+    texto = "Véase la NIA 200 sobre los objetivos globales del auditor."
+    assert fragmentar(texto, "NIA_ES_320.pdf", 500, 100)[0].nia_referencia == "NIA 320"
+    assert fragmentar(texto, "niaes-330.pdf", 500, 100)[0].nia_referencia == "NIA 330"
+    # Una sigla que solo contiene las letras no cuenta: «MANIA 300» no es una norma.
+    assert fragmentar("Texto sin normas.", "MANIA 300.pdf", 500, 100)[0].nia_referencia is None
+
+
 def test_el_titulo_es_el_nombre_del_archivo_sin_extension():
     assert titulo_de("NIA 315 Revisada.pdf") == "NIA 315 Revisada"
     assert len(titulo_de("x" * 300 + ".pdf")) == 200

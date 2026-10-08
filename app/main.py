@@ -23,7 +23,9 @@ from app.llm import ProveedorLlm, ProveedorNoDisponible, crear_proveedor
 from app.repositorio import Repositorio, RepositorioPostgres
 from app.sugerencias import (
     ESQUEMA,
-    SISTEMA,
+    RESPALDO_BASE_VACIA,
+    RESPALDO_NORMATIVO,
+    RESPALDO_SIN_RELEVANTES,
     Cuestionario,
     armar_prompt,
     consultas_de_busqueda,
@@ -31,6 +33,7 @@ from app.sugerencias import (
     recortar,
     recuperar,
     referencia_de,
+    sistema,
     texto_del_perfil,
 )
 
@@ -109,7 +112,9 @@ def crear_app(
     @asynccontextmanager
     async def ciclo_de_vida(app: FastAPI):
         app.state.config = config
-        app.state.repositorio = repositorio or RepositorioPostgres(config.database_url)
+        app.state.repositorio = repositorio or RepositorioPostgres(
+            config.database_url, config.modelo_embeddings
+        )
         # El modelo de embeddings se carga al arrancar: tarda unos segundos (y la primera vez se descarga),
         # y es mejor pagarlo acá que en la primera petición de indexación.
         app.state.embebedor = embebedor or EmbebedorFastembed(
@@ -179,7 +184,9 @@ def crear_app(
         """Punto 1 del candado pedagógico. Devuelve sugerencias; **no guarda nada**: qué entra a la matriz lo
         decide el estudiante, y lo guarda el backend. Detalle del flujo en app/sugerencias.py.
 
-        409: la base de conocimientos está vacía (sin normas no hay a qué anclar las sugerencias).
+        Sin base de conocimientos (o sin fragmentos que tengan que ver) **responde igual**, con lo del
+        proyecto y sin citas, y lo dice en `respaldo` (2026-10-08; antes era un 409 y la IA quedaba
+        inutilizable).
         503: el modelo de lenguaje no está disponible."""
         llm = _llm_o_503(request)
         repositorio: Repositorio = request.app.state.repositorio
@@ -188,18 +195,22 @@ def crear_app(
             texto_del_perfil(solicitud.perfil_entidad.model_dump()),
             [Cuestionario(c.nombre, c.texto) for c in solicitud.cuestionarios],
         )
-        fragmentos = recuperar(
-            repositorio,
-            request.app.state.embebedor,
-            consultas_de_busqueda(contexto, contexto_proyecto.consultas(solicitud.contexto)),
-            solicitud.top_k,
+        fragmentos, respaldo = _recuperar_con_respaldo(
+            request,
+            lambda: recuperar(
+                repositorio,
+                request.app.state.embebedor,
+                consultas_de_busqueda(contexto, contexto_proyecto.consultas(solicitud.contexto)),
+                solicitud.top_k,
+            ),
         )
         secciones, secciones_recortadas = contexto_proyecto.secciones(solicitud.contexto)
         usuario = armar_prompt(
             contexto, fragmentos, solicitud.riesgos_existentes, solicitud.maximo, secciones, solicitud.ciclos
         )
+        instrucciones = sistema(fragmentos)
         try:
-            respuesta = llm.generar_json(SISTEMA, usuario, ESQUEMA)
+            respuesta = llm.generar_json(instrucciones, usuario, ESQUEMA)
         except ProveedorNoDisponible as ex:
             log.warning("Sugerencia de riesgos del proyecto %s: %s", solicitud.proyecto_id, ex)
             raise HTTPException(status_code=503, detail="El modelo de lenguaje no respondió.") from ex
@@ -207,10 +218,11 @@ def crear_app(
             respuesta, fragmentos, solicitud.riesgos_existentes, solicitud.maximo, solicitud.ciclos
         )
         log.info(
-            "Proyecto %s: %s sugerencias de riesgo (%s fragmentos)",
+            "Proyecto %s: %s sugerencias de riesgo (%s fragmentos, %s)",
             solicitud.proyecto_id,
             len(sugerencias),
             len(fragmentos),
+            respaldo,
         )
         return {
             "sugerencias": sugerencias,
@@ -223,16 +235,18 @@ def crear_app(
                 for f in fragmentos
             ],
             "contexto_recortado": contexto.recortado or secciones_recortadas,
+            "respaldo": respaldo,
             "modelo": f"{llm.nombre}/{llm.modelo}",
             # Lo que se le mandó al modelo, tal cual y enmascarado: el backend lo guarda en rag_consulta_log.
-            "prompt_usado": f"{SISTEMA}\n\n{usuario}",
+            "prompt_usado": f"{instrucciones}\n\n{usuario}",
             "respuesta_modelo": respuesta,
         }
 
     @app.post("/ia/sugerir-procedimientos")
     def sugerir_procedimientos(solicitud: SolicitudSugerirProcedimientos, request: Request) -> dict[str, Any]:
         """Punto 2 del candado pedagógico: procedimientos del programa (5.3) para los riesgos de 4.3. Como
-        /ia/sugerir-riesgos, **no guarda nada**, y con los mismos errores: 409 sin normas, 503 sin modelo."""
+        /ia/sugerir-riesgos, **no guarda nada**, responde también sin base (`respaldo`) y da 503 sin
+        modelo."""
         llm = _llm_o_503(request)
         repositorio: Repositorio = request.app.state.repositorio
         riesgos = [
@@ -241,12 +255,15 @@ def crear_app(
             )
             for r in solicitud.riesgos
         ]
-        fragmentos = procedimientos.recuperar_para(
-            repositorio,
-            request.app.state.embebedor,
-            riesgos,
-            solicitud.top_k,
-            contexto_proyecto.consultas(solicitud.contexto),
+        fragmentos, respaldo = _recuperar_con_respaldo(
+            request,
+            lambda: procedimientos.recuperar_para(
+                repositorio,
+                request.app.state.embebedor,
+                riesgos,
+                solicitud.top_k,
+                contexto_proyecto.consultas(solicitud.contexto),
+            ),
         )
         secciones, secciones_recortadas = contexto_proyecto.secciones(solicitud.contexto)
         usuario = procedimientos.armar_prompt(
@@ -257,8 +274,9 @@ def crear_app(
             solicitud.por_riesgo,
             secciones,
         )
+        instrucciones = procedimientos.sistema(fragmentos)
         try:
-            respuesta = llm.generar_json(procedimientos.SISTEMA, usuario, procedimientos.ESQUEMA)
+            respuesta = llm.generar_json(instrucciones, usuario, procedimientos.ESQUEMA)
         except ProveedorNoDisponible as ex:
             log.warning("Procedimientos del proyecto %s: %s", solicitud.proyecto_id, ex)
             raise HTTPException(status_code=503, detail="El modelo de lenguaje no respondió.") from ex
@@ -270,7 +288,13 @@ def crear_app(
             solicitud.maximo,
             solicitud.por_riesgo,
         )
-        log.info("Proyecto %s: %s procedimientos sugeridos", solicitud.proyecto_id, len(sugerencias))
+        log.info(
+            "Proyecto %s: %s procedimientos sugeridos (%s fragmentos, %s)",
+            solicitud.proyecto_id,
+            len(sugerencias),
+            len(fragmentos),
+            respaldo,
+        )
         return {
             "sugerencias": sugerencias,
             "fragmentos": [
@@ -281,9 +305,23 @@ def crear_app(
                 }
                 for f in fragmentos
             ],
+            "respaldo": respaldo,
             "modelo": f"{llm.nombre}/{llm.modelo}",
-            "prompt_usado": f"{procedimientos.SISTEMA}\n\n{usuario}",
+            "prompt_usado": f"{instrucciones}\n\n{usuario}",
             "respuesta_modelo": respuesta,
+        }
+
+    @app.get("/ia/base")
+    def base(request: Request) -> dict[str, Any]:
+        """Qué hay en la base de conocimientos, para el administrador del diccionario (2026-10-08). Los
+        fragmentos de otro modelo de embeddings cuentan aparte: la búsqueda no los usa hasta que se
+        reindexen."""
+        estado = request.app.state.repositorio.estado_base()
+        return {
+            "documentos": estado.documentos,
+            "fragmentos": estado.fragmentos,
+            "desactualizados": estado.desactualizados,
+            "modelo_embeddings": request.app.state.config.modelo_embeddings,
         }
 
     @app.get("/health")
@@ -304,18 +342,22 @@ def crear_app(
 
 
 def _llm_o_503(request: Request) -> ProveedorLlm:
-    """Lo que necesitan los dos puntos del candado antes de hacer nada: normas indexadas (409 si no, que es un
-    estado que el administrador corrige desde el diccionario) y un modelo de lenguaje (503 si no)."""
-    if request.app.state.repositorio.contar_fragmentos() == 0:
-        raise HTTPException(
-            status_code=409,
-            detail="La base de conocimientos de la IA está vacía: incorpora al menos una NIA desde el "
-            "diccionario.",
-        )
+    """Lo único que los dos puntos del candado necesitan antes de hacer nada: un modelo de lenguaje (503 si
+    no). Hasta el 2026-10-08 también exigían normas indexadas (409); ahora sin normas se responde igual, sin
+    citas."""
     llm: ProveedorLlm | None = request.app.state.llm
     if llm is None:
         raise HTTPException(status_code=503, detail="El modelo de lenguaje no está disponible.")
     return llm
+
+
+def _recuperar_con_respaldo(request: Request, buscar) -> tuple[list, str]:
+    """Los fragmentos para el prompt y cuánto respaldo normativo tuvo la consulta. Con la base vacía ni se
+    busca: no hay contra qué, y embeber las consultas cuesta tiempo."""
+    if request.app.state.repositorio.contar_fragmentos() == 0:
+        return [], RESPALDO_BASE_VACIA
+    fragmentos = buscar()
+    return fragmentos, RESPALDO_NORMATIVO if fragmentos else RESPALDO_SIN_RELEVANTES
 
 
 def _proveedor_o_nada(config: Configuracion, usar_llm: bool) -> ProveedorLlm | None:

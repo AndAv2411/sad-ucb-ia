@@ -142,7 +142,20 @@ def test_endpoint_sin_riesgos_es_422(cliente_ia):
     assert _pedir(cliente_ia, riesgos=[]).status_code == 422
 
 
-def test_endpoint_con_base_vacia_es_409(cliente_ia, repositorio, llm):
+def test_endpoint_con_base_vacia_responde_sin_normas(cliente_ia, repositorio, llm):
+    """Hasta el 2026-10-08 era un 409."""
     repositorio.recuperables = []
-    assert _pedir(cliente_ia).status_code == 409
-    assert llm.pedidos == []
+    llm.respuesta = {"sugerencias": [_p(referencia_nia="NIA 330")]}
+    r = _pedir(cliente_ia)
+    assert r.status_code == 200
+    assert r.json()["respaldo"] == "BASE_VACIA"
+    assert r.json()["sugerencias"][0]["referencia_nia"] is None
+    sistema, usuario, _ = llm.pedidos[0]
+    assert sistema == procedimientos.SISTEMA_SIN_NORMAS
+    assert "(no hay: fundamenta cada procedimiento en los datos del proyecto)" in usuario
+    assert "déjala vacía" in usuario
+
+
+def test_endpoint_con_normas_tiene_respaldo_normativo(cliente_ia, llm):
+    assert _pedir(cliente_ia).json()["respaldo"] == "NORMATIVO"
+    assert llm.pedidos[0][0] == procedimientos.SISTEMA

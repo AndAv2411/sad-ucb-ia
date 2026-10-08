@@ -87,3 +87,13 @@ def test_la_salud_responde_aunque_no_haya_modelo_de_lenguaje(cliente):
     assert r.json()["estado"] == "ok"
     assert r.json()["embeddings"]["dimension"] == 384
     assert r.json()["llm"]["disponible"] is False
+
+
+def test_el_estado_de_la_base_cuenta_documentos_fragmentos_y_desactualizados(cliente, repositorio):
+    cliente.post("/ia/documentos/1", files={"archivo": ("NIA 315.docx", docx_con("Texto de la norma."))})
+    repositorio.desactualizados = 4
+    cuerpo = cliente.get("/ia/base").json()
+    assert cuerpo["documentos"] == 1
+    assert cuerpo["fragmentos"] == 1
+    assert cuerpo["desactualizados"] == 4
+    assert cuerpo["modelo_embeddings"].endswith("MiniLM-L12-v2")

@@ -26,8 +26,12 @@ _ESPACIOS = re.compile(r"\s+")
 # Fin de oración seguido de algo que empieza una nueva. No corta "art. 5" ni "1.2.3": exige un espacio y una
 # mayúscula, un dígito o una apertura después.
 _ORACIONES = re.compile(r"(?<=[.;:!?])\s+(?=[A-ZÁÉÍÓÚÑ0-9«\"(¿¡])")
-_NIA = re.compile(r"\bNIA[\s-]*(?:ES[\s-]*)?(\d{3})\b", re.IGNORECASE)
-_NIA_ENCABEZADO = re.compile(r"^\W{0,3}NIA[\s-]*(?:ES[\s-]*)?(\d{3})\b", re.IGNORECASE)
+# «NIA 315», «NIA-ES 330», «niaes-500» y también «NIA_ES_320» (el nombre de un archivo): el guion bajo cuenta
+# como separador. Hasta el 2026-10-08 no contaba, y los fragmentos de «NIA_ES_320.pdf» quedaron con la norma
+# que más mencionaban (la NIA 200), que la IA citaba en lugar de la 320. Se usa también al validar las citas.
+PATRON_NIA = re.compile(r"(?<![A-Za-z])NIA[\s_-]*(?:ES[\s_-]*)?(\d{3})(?!\d)", re.IGNORECASE)
+_NIA = PATRON_NIA
+_NIA_ENCABEZADO = re.compile(r"^\W{0,3}NIA[\s_-]*(?:ES[\s_-]*)?(\d{3})(?!\d)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)

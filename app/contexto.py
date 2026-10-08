@@ -8,6 +8,8 @@ Lo que el equipo ya escribió en otras sub-fases y que cambia qué riesgos o pro
 - **Hallazgos**: riesgos que ya se concretaron.
 - **Observaciones del revisor**: lo que el supervisor pidió considerar.
 - **Muestreo (4.2)**, solo para procedimientos: la prueba que ya está diseñada.
+- **Asuntos clave (5.1)**, solo para procedimientos (2026-10-08): lo que más atención pide del encargo, y lo
+  que el equipo ya dijo que hará el auditor.
 
 Todo llega enmascarado desde el backend. Cada sección tiene su propio tope, porque el modelo lee 4.096
 tokens y el perfil, los cuestionarios, los fragmentos normativos y la respuesta ya ocupan la mayor parte; un
@@ -24,6 +26,7 @@ MAX_ALCANCE = 700
 MAX_HALLAZGOS = 800
 MAX_OBSERVACIONES = 500
 MAX_MUESTREO = 500
+MAX_ASUNTOS_CLAVE = 700
 MAX_CUENTAS = 10
 
 
@@ -63,6 +66,13 @@ class Muestreo(BaseModel):
     tamano_muestra: int | None = None
 
 
+class AsuntoClave(BaseModel):
+    titulo: str = Field(max_length=200)
+    practica_empresa: str | None = None
+    criterio_normativo: str | None = None
+    respuesta_auditor: str | None = None
+
+
 class ContextoProyecto(BaseModel):
     materialidad: Materialidad | None = None
     alcance: Alcance | None = None
@@ -72,6 +82,7 @@ class ContextoProyecto(BaseModel):
     # Desde 2026-09-30 el backend puede tener varios muestreos en 4.2 (uno por población): los manda en lista.
     # `muestreo` queda por compatibilidad: si llegan los dos, van todos.
     muestreos: list[Muestreo] = Field(default_factory=list, max_length=20)
+    asuntos_clave: list[AsuntoClave] = Field(default_factory=list, max_length=30)
 
 
 def secciones(contexto: ContextoProyecto | None) -> tuple[list[str], bool]:
@@ -143,6 +154,19 @@ def secciones(contexto: ContextoProyecto | None) -> tuple[list[str], bool]:
         titulo = "MUESTREO YA DISEÑADO (4.2)" if len(descritos) == 1 else "MUESTREOS YA DISEÑADOS (4.2)"
         bloques.append((titulo, "\n\n".join(descritos), MAX_MUESTREO))
 
+    if contexto.asuntos_clave:
+        lineas = []
+        for ac in contexto.asuntos_clave:
+            lineas.append(f"- {_linea(ac.titulo)}")
+            for rotulo, valor in (
+                ("Lo que hace la empresa", ac.practica_empresa),
+                ("Lo que dice la norma", ac.criterio_normativo),
+                ("Lo que hará el auditor", ac.respuesta_auditor),
+            ):
+                if valor and valor.strip():
+                    lineas.append(f"  {rotulo}: {_linea(valor)}")
+        bloques.append(("ASUNTOS CLAVE DE AUDITORÍA (5.1)", "\n".join(lineas), MAX_ASUNTOS_CLAVE))
+
     recortado = False
     salida = []
     for titulo, texto, tope in bloques:
@@ -170,6 +194,11 @@ def consultas(contexto: ContextoProyecto | None) -> list[str]:
         salida.append(f"Riesgos de incorrección material en las cuentas {nombres}")
     if contexto.alcance and contexto.alcance.alcance_trabajo:
         salida.append(_linea(contexto.alcance.alcance_trabajo)[:400])
+    if contexto.asuntos_clave:
+        salida.append(
+            "Procedimientos de auditoría para "
+            + "; ".join(_linea(a.titulo) for a in contexto.asuntos_clave[:5])
+        )
     return salida
 
 

@@ -11,6 +11,9 @@ from app.llm import ProveedorNoDisponible
 from app.sugerencias import (
     MAX_CARACTERES_CUESTIONARIOS,
     MAX_FRAGMENTOS_POR_NORMA,
+    SISTEMA,
+    SISTEMA_SIN_NORMAS,
+    UMBRAL_DISTANCIA,
     Cuestionario,
     armar_prompt,
     citar,
@@ -245,6 +248,30 @@ def test_una_misma_norma_no_se_lleva_todos_los_lugares():
     assert "NIA 240" in referencias
 
 
+def test_lo_que_queda_mas_alla_del_umbral_no_se_entrega():
+    repositorio = RepositorioFalso()
+    repositorio.recuperables = [
+        fragmento(1, "NIA 315", distancia=0.2),
+        fragmento(2, "NIA 330", distancia=UMBRAL_DISTANCIA),
+        fragmento(3, "NIA 500", distancia=UMBRAL_DISTANCIA + 0.01),
+    ]
+    elegidos = recuperar(repositorio, EmbebedorFalso(), ["consulta"], top_k=5)
+    assert [f.id for f in elegidos] == [1, 2]
+
+
+def test_sin_fragmentos_el_prompt_lo_dice_y_no_pide_citas():
+    contexto = recortar("Sector económico: Bebidas", [])
+    prompt = armar_prompt(contexto, [], [], 5)
+    assert "(no hay: fundamenta cada riesgo en los datos del proyecto)" in prompt
+    assert "referencia_nia (déjala vacía" in prompt
+    assert "por ejemplo NIA 315" not in prompt
+
+
+def test_la_cita_reconoce_el_titulo_con_guiones_bajos():
+    titulado = [fragmento(1, None, titulo="NIA_ES_320")]
+    assert citar("Según la NIA 320, párrafo 10", titulado) == "NIA 320"
+
+
 def test_un_fragmento_hallado_por_varias_consultas_entra_una_vez():
     repositorio = RepositorioFalso()
     repositorio.recuperables = [fragmento(1, "NIA 315"), fragmento(2, "NIA 240")]
@@ -283,12 +310,41 @@ def test_sugerir_devuelve_las_sugerencias_depuradas_y_lo_que_se_le_mando_al_mode
     assert usuario in cuerpo["prompt_usado"]
 
 
-def test_con_la_base_de_conocimientos_vacia_responde_409_sin_llamar_al_modelo(cliente_ia, repositorio, llm):
+def test_con_la_base_vacia_responde_igual_sin_normas_y_sin_buscar(cliente_ia, repositorio, embebedor, llm):
+    """Hasta el 2026-10-08 era un 409 y la IA quedaba inutilizable sin documentos en el diccionario."""
     repositorio.recuperables = []
+    llm.respuesta = {"sugerencias": [_sugerencia(referencia_nia="NIA 315")]}
     r = cliente_ia.post("/ia/sugerir-riesgos", json={"proyecto_id": 1})
-    assert r.status_code == 409
-    assert "diccionario" in r.json()["detail"]
-    assert llm.pedidos == []
+    assert r.status_code == 200
+    cuerpo = r.json()
+    assert cuerpo["respaldo"] == "BASE_VACIA"
+    assert cuerpo["fragmentos"] == []
+    # Una cita sin fragmentos se borra: no hay contra qué comprobarla.
+    assert cuerpo["sugerencias"][0]["referencia_nia"] is None
+    sistema, usuario, _ = llm.pedidos[0]
+    assert sistema == SISTEMA_SIN_NORMAS
+    assert "déjala vacía" in usuario
+    assert cuerpo["prompt_usado"].startswith(SISTEMA_SIN_NORMAS)
+    # Ni siquiera se buscó: con la base vacía no hay contra qué.
+    assert getattr(repositorio, "busquedas", 0) == 0
+
+
+def test_con_normas_el_respaldo_es_normativo_y_el_sistema_pide_citarlas(cliente_ia, llm):
+    r = cliente_ia.post("/ia/sugerir-riesgos", json={"proyecto_id": 1})
+    assert r.json()["respaldo"] == "NORMATIVO"
+    assert llm.pedidos[0][0] == SISTEMA
+
+
+def test_si_ningun_fragmento_tiene_que_ver_responde_sin_normas(cliente_ia, repositorio, llm):
+    repositorio.recuperables = [
+        fragmento(1, "NIA 315", distancia=0.8),
+        fragmento(2, "NIA 240", distancia=0.9),
+    ]
+    r = cliente_ia.post("/ia/sugerir-riesgos", json={"proyecto_id": 1})
+    assert r.status_code == 200
+    assert r.json()["respaldo"] == "SIN_FRAGMENTOS_RELEVANTES"
+    assert r.json()["fragmentos"] == []
+    assert llm.pedidos[0][0] == SISTEMA_SIN_NORMAS
 
 
 def test_si_el_modelo_no_responde_es_503(cliente_ia, llm):
