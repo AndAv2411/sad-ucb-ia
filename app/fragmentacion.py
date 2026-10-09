@@ -9,16 +9,19 @@ Cada fragmento se convierte en un vector y se recupera por separado, así que do
 
 **La referencia NIA de cada fragmento es la cita que verá el estudiante**, así que tiene que decir de qué
 norma *es* el texto, no qué norma *menciona*. Un párrafo de la NIA 315 que dice "véase la NIA 330" es texto
-de la NIA 315. Por eso el orden de prioridad es:
+de la NIA 315. Por eso solo hay dos fuentes:
 
-1. el nombre del archivo, si nombra una NIA: todo el documento es de esa norma;
-2. la sección vigente, en un compendio con varias normas: el último párrafo que *empieza* por una NIA;
-3. la primera NIA que mencione el propio fragmento;
-4. la NIA más citada del documento.
+1. el nombre del documento (el del archivo o el que tiene en el diccionario), si nombra una NIA: todo el
+   documento es de esa norma;
+2. la sección vigente, en un compendio con varias normas: el último párrafo que *empieza* por una NIA.
+
+Si no, queda vacía y la cita es el **nombre del documento** (2026-10-08, pedido del autor: «mejor ser
+transparentes»). Hasta ese día había dos reglas más —la primera NIA que mencione el fragmento y la más
+citada del documento— que etiquetaban por mención: una guía de ejemplos de asuntos clave quedaba entera
+como «NIA 701», y la IA la citaba como si fuera la norma.
 """
 
 import re
-from collections import Counter
 from dataclasses import dataclass
 
 _PARRAFOS = re.compile(r"\n\s*\n")
@@ -46,12 +49,13 @@ class _Unidad:
     seccion: str | None
 
 
-def fragmentar(texto: str, nombre_archivo: str, max_caracteres: int, solapamiento: int) -> list[Fragmento]:
+def fragmentar(
+    texto: str, nombre_archivo: str, max_caracteres: int, solapamiento: int, titulo: str | None = None
+) -> list[Fragmento]:
     if solapamiento >= max_caracteres:
         raise ValueError("el solapamiento tiene que ser menor que el tamaño del fragmento")
 
-    nia_archivo = _nia_en(nombre_archivo)
-    nia_predominante = _nia_predominante(texto)
+    nia_archivo = _nia_en(nombre_archivo) or (_nia_en(titulo) if titulo else None)
 
     unidades: list[_Unidad] = []
     seccion: str | None = None
@@ -64,7 +68,7 @@ def fragmentar(texto: str, nombre_archivo: str, max_caracteres: int, solapamient
     def armar(grupo: list[_Unidad]) -> Fragmento:
         contenido = " ".join(u.texto for u in grupo)
         seccion_vigente = next((u.seccion for u in grupo if u.seccion), None)
-        referencia = nia_archivo or seccion_vigente or _nia_en(contenido) or nia_predominante
+        referencia = nia_archivo or seccion_vigente
         return Fragmento(contenido=contenido, nia_referencia=referencia)
 
     fragmentos: list[Fragmento] = []
@@ -135,8 +139,3 @@ def _largo(unidades: list[_Unidad]) -> int:
 def _nia_en(texto: str) -> str | None:
     encontrada = _NIA.search(texto)
     return f"NIA {encontrada.group(1)}" if encontrada else None
-
-
-def _nia_predominante(texto: str) -> str | None:
-    conteo = Counter(f"NIA {m.group(1)}" for m in _NIA.finditer(texto))
-    return conteo.most_common(1)[0][0] if conteo else None

@@ -263,8 +263,8 @@ def test_sin_fragmentos_el_prompt_lo_dice_y_no_pide_citas():
     contexto = recortar("Sector económico: Bebidas", [])
     prompt = armar_prompt(contexto, [], [], 5)
     assert "(no hay: fundamenta cada riesgo en los datos del proyecto)" in prompt
-    assert "referencia_nia (déjala vacía" in prompt
-    assert "por ejemplo NIA 315" not in prompt
+    assert "fuente (déjala vacía" in prompt
+    assert "como F1" not in prompt
 
 
 def test_la_cita_reconoce_el_titulo_con_guiones_bajos():
@@ -303,7 +303,7 @@ def test_sugerir_devuelve_las_sugerencias_depuradas_y_lo_que_se_le_mando_al_mode
     for esperado in (
         "ENTIDAD_01 embotella",
         "¿Se confirman saldos? Nunca.",
-        "[NIA 240]",
+        "[F2 · NIA 240]",
         "Inventario sobrevaluado",
     ):
         assert esperado in usuario
@@ -390,3 +390,33 @@ def test_extraer_una_imagen_es_415_con_un_motivo_legible(cliente):
     r = cliente.post("/ia/extraer-texto", files={"archivo": ("foto.png", b"\x89PNG\r\n\x1a\n", "image/png")})
     assert r.status_code == 415
     assert "Excel" in r.json()["detail"]
+
+
+# --- La fuente por etiqueta (2026-10-08) ---------------------------------------------------------------
+
+
+def test_la_fuente_es_la_etiqueta_del_fragmento_traducida():
+    from app.sugerencias import citar_fuente
+
+    guia = fragmento(3, None, titulo="Asuntos Clave de Auditoria")
+    fragmentos = [fragmento(1, "NIA 315"), guia]
+    assert citar_fuente("F1", fragmentos) == "NIA 315"
+    # Una guía se cita por su nombre en el diccionario, aunque su texto hable de la NIA 701.
+    assert citar_fuente("F2", fragmentos) == "Asuntos Clave de Auditoria"
+    assert citar_fuente("[F2 · Asuntos Clave de Auditoria]", fragmentos) == "Asuntos Clave de Auditoria"
+    assert citar_fuente("f 1", fragmentos) == "NIA 315"
+    # Una etiqueta que no se entregó no se inventa.
+    assert citar_fuente("F9", fragmentos) is None
+    # Si escribe la norma en vez de la etiqueta, se valida como antes: solo si es la de un fragmento.
+    assert citar_fuente("NIA 315, párrafo 12", fragmentos) == "NIA 315"
+    assert citar_fuente("NIA 701", fragmentos) is None
+    assert citar_fuente("", fragmentos) is None
+
+
+def test_el_prompt_rotula_cada_fragmento_con_su_etiqueta_y_su_fuente():
+    contexto = recortar("Sector económico: Bebidas", [])
+    guia = fragmento(3, None, titulo="Asuntos Clave de Auditoria", contenido="Ejemplo de asunto clave")
+    prompt = armar_prompt(contexto, [fragmento(1, "NIA 315", contenido="Texto de la 315"), guia], [], 5)
+    assert "[F1 · NIA 315] Texto de la 315" in prompt
+    assert "[F2 · Asuntos Clave de Auditoria] Ejemplo de asunto clave" in prompt
+    assert "fuente (la etiqueta del fragmento" in prompt

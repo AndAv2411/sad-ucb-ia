@@ -24,12 +24,12 @@ from app.embeddings import Embebedor
 from app.repositorio import FragmentoRecuperado, Repositorio
 from app.sugerencias import (
     MAX_JUSTIFICACION,
-    citar,
+    citar_fuente,
     compactar,
+    fragmentos_rotulados,
     parecidas,
     raices,
     recuperar,
-    referencia_de,
 )
 
 ASERCIONES = [
@@ -59,8 +59,9 @@ SISTEMA = (
     "Eres un asistente de auditoría financiera que apoya a estudiantes universitarios en Bolivia a "
     "armar el programa de auditoría. Para cada riesgo de incorrección material propones "
     "procedimientos de auditoría concretos que respondan a ese riesgo, fundamentados en los "
-    "fragmentos de las Normas Internacionales de Auditoría (NIA) que se te entregan. Reglas: "
-    "responde en español; cita solo normas que aparezcan en los fragmentos; no repitas los "
+    "fragmentos de las Normas Internacionales de Auditoría (NIA) y de otros documentos que se te "
+    "entregan. Reglas: responde en español; como fuente escribe solo la etiqueta de un fragmento "
+    "entregado (F1, F2…); no repitas los "
     "procedimientos que el programa ya tiene; los marcadores como ENTIDAD_01 son nombres ocultos a "
     "propósito: úsalos tal cual. El estudiante revisa tus sugerencias y decide si las acepta."
 )
@@ -71,7 +72,7 @@ SISTEMA_SIN_NORMAS = (
     "armar el programa de auditoría. Para cada riesgo de incorrección material propones "
     "procedimientos de auditoría concretos que respondan a ese riesgo, fundamentados en los datos del "
     "proyecto que se te entregan. Esta vez no hay fragmentos normativos disponibles. Reglas: responde en "
-    "español; no cites normas (deja referencia_nia vacía); no repitas los procedimientos que el programa "
+    "español; no cites normas (deja fuente vacía); no repitas los procedimientos que el programa "
     "ya tiene; los marcadores como ENTIDAD_01 son nombres ocultos a propósito: úsalos tal cual. El "
     "estudiante revisa tus sugerencias y decide si las acepta."
 )
@@ -94,10 +95,10 @@ ESQUEMA = {
                     "asercion": {"type": "string", "enum": ASERCIONES},
                     # No es obligatoria: solo se pide para los riesgos sin ciclo.
                     "cuenta": {"type": "string"},
-                    "referencia_nia": {"type": "string"},
+                    "fuente": {"type": "string"},
                     "justificacion": {"type": "string"},
                 },
-                "required": ["riesgo", "procedimiento", "asercion", "referencia_nia", "justificacion"],
+                "required": ["riesgo", "procedimiento", "asercion", "fuente", "justificacion"],
             },
         }
     },
@@ -169,7 +170,7 @@ def armar_prompt(
     partes.extend(f"\n{s}" for s in secciones or [])
     partes.append("\nFRAGMENTOS NORMATIVOS:")
     if fragmentos:
-        partes.extend(f"[{referencia_de(f)}] {compactar(f.contenido)}" for f in fragmentos)
+        partes.extend(fragmentos_rotulados(fragmentos))
     else:
         partes.append("(no hay: fundamenta cada procedimiento en los datos del proyecto)")
     if existentes:
@@ -183,9 +184,9 @@ def armar_prompt(
         "«sin ciclo»: la cuenta contable de los estados financieros que examina el procedimiento, con su "
         "nombre usual y sin código); "
         + (
-            "referencia_nia (la norma de los fragmentos que lo respalda, por ejemplo NIA 330); "
+            "fuente (la etiqueta del fragmento que lo respalda, como F1); "
             if fragmentos
-            else "referencia_nia (déjala vacía: no hay fragmentos normativos); "
+            else "fuente (déjala vacía: no hay fragmentos normativos); "
         )
         + "y justificacion (una oración con tus palabras, "
         "sin copiar el texto de arriba: por qué ese procedimiento responde a ese riesgo). Cuanto mayor "
@@ -227,7 +228,8 @@ def depurar(
         cuantas[riesgo.id] = cuantas.get(riesgo.id, 0) + 1
         asercion = s.get("asercion")
         justificacion = s.get("justificacion") if isinstance(s.get("justificacion"), str) else ""
-        referencia = s.get("referencia_nia") if isinstance(s.get("referencia_nia"), str) else ""
+        fuente = s.get("fuente") or s.get("referencia_nia")
+        referencia = fuente if isinstance(fuente, str) else ""
         # La cuenta solo vale para un riesgo sin ciclo: con ciclo, el procedimiento va en el ciclo del riesgo.
         cuenta = s.get("cuenta") if isinstance(s.get("cuenta"), str) and not riesgo.categoria else ""
         resultado.append(
@@ -236,7 +238,7 @@ def depurar(
                 "procedimiento": texto,
                 "asercion": asercion if asercion in ASERCIONES else None,
                 "cuenta": compactar(cuenta)[:MAX_CUENTA] or None,
-                "referencia_nia": citar(referencia, fragmentos),
+                "referencia_nia": citar_fuente(referencia, fragmentos),
                 "justificacion": compactar(justificacion)[:MAX_JUSTIFICACION] or None,
             }
         )

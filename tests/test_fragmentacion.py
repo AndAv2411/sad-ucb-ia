@@ -94,9 +94,11 @@ def test_en_un_compendio_manda_la_seccion_vigente():
     assert fragmentos[0].nia_referencia == "NIA 315"
 
 
-def test_sin_archivo_ni_seccion_vale_la_mencion_del_fragmento():
+def test_una_mencion_no_hace_de_la_guia_una_norma():
+    """2026-10-08: hasta ese día la primera NIA mencionada (o la más citada) etiquetaba el fragmento, y una
+    guía de ejemplos quedaba entera como «NIA 701». Ahora la cita es el nombre del documento."""
     f = fragmentar("Según la NIA 240, se presume fraude en ingresos.", "guia de clase.docx", 500, 100)
-    assert f[0].nia_referencia == "NIA 240"
+    assert f[0].nia_referencia is None
 
 
 def test_sin_ninguna_pista_la_referencia_queda_vacia():
@@ -104,7 +106,16 @@ def test_sin_ninguna_pista_la_referencia_queda_vacia():
 
 
 def test_reconoce_las_variantes_de_escritura():
-    assert fragmentar("Conforme a la NIA-ES 500.", "g.docx", 500, 100)[0].nia_referencia == "NIA 500"
+    assert fragmentar(ORACION, "NIA-ES 500.docx", 500, 100)[0].nia_referencia == "NIA 500"
+
+
+def test_el_nombre_en_el_diccionario_tambien_nombra_la_norma():
+    f = fragmentar(ORACION, "documento_subido.pdf", 500, 100, titulo="NIA 230 Documentación de auditoría")
+    assert f[0].nia_referencia == "NIA 230"
+    assert (
+        fragmentar(ORACION, "kam.pdf", 500, 100, titulo="Asuntos Clave de Auditoria")[0].nia_referencia
+        is None
+    )
 
 
 def test_el_nombre_del_archivo_con_guiones_bajos_tambien_nombra_la_norma():

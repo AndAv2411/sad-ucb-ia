@@ -53,7 +53,8 @@ RESPALDO_SIN_RELEVANTES = "SIN_FRAGMENTOS_RELEVANTES"
 
 MAX_DESCRIPCION = 500
 MAX_CATEGORIA = 60  # riesgo.categoria es VARCHAR(60)
-MAX_REFERENCIA = 50  # riesgo.referencia_nia es VARCHAR(50)
+# riesgo.referencia_nia: VARCHAR(200) desde V55, para que entre el nombre de un documento del diccionario.
+MAX_REFERENCIA = 200
 MAX_JUSTIFICACION = 600
 
 ETIQUETAS_PERFIL = {
@@ -77,8 +78,9 @@ CONSULTA_BASE = (
 SISTEMA = (
     "Eres un asistente de auditoría financiera que apoya a estudiantes universitarios en Bolivia. Sugieres "
     "riesgos de incorrección material para la matriz de riesgos de un encargo, fundamentados en los "
-    "fragmentos de las Normas Internacionales de Auditoría (NIA) que se te entregan. Reglas: responde en "
-    "español; cita solo normas que aparezcan en los fragmentos entregados; no repitas los riesgos ya "
+    "fragmentos de las Normas Internacionales de Auditoría (NIA) y de otros documentos que se te entregan. "
+    "Reglas: responde en español; como fuente escribe solo la etiqueta de un fragmento entregado (F1, "
+    "F2…); no repitas los riesgos ya "
     "registrados; los marcadores como ENTIDAD_01 o CLIENTE_001 son nombres ocultos a propósito: úsalos tal "
     "cual y no inventes nombres reales. Tus sugerencias las revisa el estudiante, que decide si las acepta."
 )
@@ -89,7 +91,7 @@ SISTEMA_SIN_NORMAS = (
     "Eres un asistente de auditoría financiera que apoya a estudiantes universitarios en Bolivia. Sugieres "
     "riesgos de incorrección material para la matriz de riesgos de un encargo, fundamentados en los "
     "datos del proyecto que se te entregan. Esta vez no hay fragmentos normativos disponibles. Reglas: "
-    "responde en español; no cites normas ni párrafos (deja referencia_nia vacía); no repitas los riesgos "
+    "responde en español; no cites normas ni párrafos (deja fuente vacía); no repitas los riesgos "
     "ya registrados; los marcadores como ENTIDAD_01 o CLIENTE_001 son nombres ocultos a propósito: úsalos "
     "tal cual y no inventes nombres reales. Tus sugerencias las revisa el estudiante, que decide si las "
     "acepta."
@@ -112,7 +114,7 @@ ESQUEMA = {
                     "categoria": {"type": "string"},
                     "impacto": {"type": "integer", "minimum": 1, "maximum": 5},
                     "probabilidad": {"type": "integer", "minimum": 1, "maximum": 5},
-                    "referencia_nia": {"type": "string"},
+                    "fuente": {"type": "string"},
                     "justificacion": {"type": "string"},
                     "justificacion_nivel": {"type": "string"},
                 },
@@ -122,7 +124,7 @@ ESQUEMA = {
                     "impacto",
                     "probabilidad",
                     "justificacion_nivel",
-                    "referencia_nia",
+                    "fuente",
                     "justificacion",
                 ],
             },
@@ -249,7 +251,7 @@ def armar_prompt(
     partes.extend(f"\n{s}" for s in secciones or [])
     partes.append("\nFRAGMENTOS NORMATIVOS:")
     if fragmentos:
-        partes.extend(f"[{referencia_de(f)}] {compactar(f.contenido)}" for f in fragmentos)
+        partes.extend(fragmentos_rotulados(fragmentos))
     else:
         partes.append("(no hay: fundamenta cada riesgo en los datos del proyecto)")
     if existentes:
@@ -261,9 +263,9 @@ def armar_prompt(
         "impacto y probabilidad de 1 (muy bajo) a 5 (muy alto); justificacion_nivel (una oración: por qué "
         "ese impacto y esa probabilidad, con un dato del proyecto); "
         + (
-            "referencia_nia (la norma de los fragmentos que lo fundamenta, por ejemplo NIA 315); "
+            "fuente (la etiqueta del fragmento que lo fundamenta, como F1); "
             if fragmentos
-            else "referencia_nia (déjala vacía: no hay fragmentos normativos); "
+            else "fuente (déjala vacía: no hay fragmentos normativos); "
         )
         + "y justificacion "
         "(una o dos oraciones con tus palabras, sin copiar el texto de arriba: qué dato del proyecto lo "
@@ -311,7 +313,9 @@ def depurar(
                 "categoria": categoria or None,
                 "impacto": _escala(s.get("impacto")),
                 "probabilidad": _escala(s.get("probabilidad")),
-                "referencia_nia": citar(_texto(s.get("referencia_nia")), fragmentos),
+                "referencia_nia": citar_fuente(
+                    _texto(s.get("fuente") or s.get("referencia_nia")), fragmentos
+                ),
                 "justificacion": compactar(_texto(s.get("justificacion")))[:MAX_JUSTIFICACION] or None,
                 # Por qué ese impacto y esa probabilidad (pedido del Dr. Mendoza, 2026-10-01): el
                 # estudiante la revisa y la guarda con el riesgo. Distinta de `justificacion`, que dice de
@@ -372,6 +376,35 @@ def parecidas(a: set[str], b: set[str]) -> bool:
 
 
 _NIA = PATRON_NIA
+_ETIQUETA = re.compile(r"^\W*F\s*(\d+)\b", re.IGNORECASE)
+
+
+def etiqueta_fragmento(indice: int) -> str:
+    return f"F{indice + 1}"
+
+
+def fragmentos_rotulados(fragmentos: list[FragmentoRecuperado]) -> list[str]:
+    """Cada fragmento con su etiqueta y su fuente: «[F1 · NIA 315] …», «[F2 · Asuntos Clave …] …»."""
+    return [
+        f"[{etiqueta_fragmento(i)} · {referencia_de(f)}] {compactar(f.contenido)}"
+        for i, f in enumerate(fragmentos)
+    ]
+
+
+def citar_fuente(valor: str, fragmentos: list[FragmentoRecuperado]) -> str | None:
+    """La fuente de una sugerencia (2026-10-08): el modelo escribe la etiqueta del fragmento («F2») y se
+    traduce a su fuente —la norma, si el documento lo es, o el nombre del documento en el diccionario—. Así
+    la cita nunca dice una norma que el texto solo menciona. Si en vez de la etiqueta escribe una norma, se
+    valida como antes."""
+    if not valor:
+        return None
+    etiqueta = _ETIQUETA.match(valor.strip())
+    if etiqueta:
+        indice = int(etiqueta.group(1)) - 1
+        if 0 <= indice < len(fragmentos):
+            return referencia_de(fragmentos[indice])[:MAX_REFERENCIA]
+        return None
+    return citar(valor, fragmentos)
 
 
 def citar(referencia: str, fragmentos: list[FragmentoRecuperado]) -> str | None:

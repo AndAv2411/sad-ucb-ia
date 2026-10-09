@@ -97,3 +97,17 @@ def test_el_estado_de_la_base_cuenta_documentos_fragmentos_y_desactualizados(cli
     assert cuerpo["fragmentos"] == 1
     assert cuerpo["desactualizados"] == 4
     assert cuerpo["modelo_embeddings"].endswith("MiniLM-L12-v2")
+
+
+def test_el_titulo_del_diccionario_es_el_de_los_fragmentos(cliente, repositorio):
+    """2026-10-08: el backend manda el nombre que el documento tiene en el diccionario: es la cita de una
+    guía."""
+    r = cliente.post(
+        "/ia/documentos/1",
+        files={"archivo": ("CCAANEXO_KAM.docx", docx_con("Ejemplos de asuntos clave de la NIA 701."))},
+        data={"titulo": "Asuntos Clave de Auditoria"},
+    )
+    assert r.status_code == 200
+    titulo, fragmento, _ = repositorio.fragmentos[1][0]
+    assert titulo == "Asuntos Clave de Auditoria"
+    assert fragmento.nia_referencia is None

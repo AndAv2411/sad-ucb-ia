@@ -9,11 +9,11 @@ import threading
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 
+from app import asuntos, procedimientos
 from app import contexto as contexto_proyecto
-from app import procedimientos
 from app.config import Configuracion
 from app.embeddings import Embebedor, EmbebedorFastembed
 from app.errores import DocumentoInexistente, DocumentoNoProcesable
@@ -23,6 +23,7 @@ from app.llm import ProveedorLlm, ProveedorNoDisponible, crear_proveedor
 from app.repositorio import Repositorio, RepositorioPostgres
 from app.sugerencias import (
     ESQUEMA,
+    MAX_CARACTERES_PERFIL,
     RESPALDO_BASE_VACIA,
     RESPALDO_NORMATIVO,
     RESPALDO_SIN_RELEVANTES,
@@ -88,6 +89,24 @@ class RiesgoParaProcedimientos(BaseModel):
     comentarios: str | None = Field(default=None, max_length=5000)
 
 
+class RiesgoParaAsuntos(BaseModel):
+    descripcion: str = Field(min_length=1, max_length=5000)
+    categoria: str | None = Field(default=None, max_length=60)
+    nivel: str | None = Field(default=None, max_length=20)
+
+
+class SolicitudSugerirAsuntosClave(BaseModel):
+    """Asuntos clave de la 5.1 (B7c, 2026-10-08). Los riesgos de 4.3 llegan de mayor a menor nivel."""
+
+    proyecto_id: int
+    perfil_entidad: PerfilEntidad = PerfilEntidad()
+    riesgos: list[RiesgoParaAsuntos] = Field(default_factory=list, max_length=30)
+    asuntos_existentes: list[str] = Field(default_factory=list, max_length=100)
+    maximo: int = Field(default=3, ge=1, le=5)
+    top_k: int = Field(default=6, ge=1, le=10)
+    contexto: contexto_proyecto.ContextoProyecto | None = None
+
+
 class SolicitudSugerirProcedimientos(BaseModel):
     proyecto_id: int
     riesgos: list[RiesgoParaProcedimientos] = Field(min_length=1, max_length=10)
@@ -131,7 +150,10 @@ def crear_app(
 
     @app.post("/ia/documentos/{documento_id}")
     def indexar_documento(
-        documento_id: int, request: Request, archivo: Annotated[UploadFile, File()]
+        documento_id: int,
+        request: Request,
+        archivo: Annotated[UploadFile, File()],
+        titulo: Annotated[str | None, Form()] = None,
     ) -> dict:
         """Incorpora un documento del diccionario a la base de conocimientos, o lo reindexa. Reemplaza de
         forma atómica sus fragmentos anteriores."""
@@ -143,11 +165,16 @@ def crear_app(
                     413, f"El documento supera el tamaño máximo ({cfg.max_tamano_bytes // (1024 * 1024)} MB)."
                 )
             nombre = archivo.filename or "documento"
+            # El nombre que el documento tiene en el diccionario (2026-10-08): es el que el estudiante ve y
+            # puede abrir, y es la cita cuando el documento no es una norma. Sin él, el nombre del archivo.
+            titulo_documento = (titulo or "").strip()[:200] or titulo_de(nombre)
             texto = extraer_texto(nombre, contenido)
-            fragmentos = fragmentar(texto, nombre, cfg.fragmento_max_caracteres, cfg.fragmento_solapamiento)
+            fragmentos = fragmentar(
+                texto, nombre, cfg.fragmento_max_caracteres, cfg.fragmento_solapamiento, titulo_documento
+            )
             vectores = request.app.state.embebedor.embeber([f.contenido for f in fragmentos])
             total = request.app.state.repositorio.reemplazar_fragmentos(
-                documento_id, titulo_de(nombre), fragmentos, vectores
+                documento_id, titulo_documento, fragmentos, vectores
             )
         except DocumentoNoProcesable as ex:
             raise HTTPException(status_code=ex.estado, detail=ex.detalle) from ex
@@ -305,6 +332,61 @@ def crear_app(
                 }
                 for f in fragmentos
             ],
+            "respaldo": respaldo,
+            "modelo": f"{llm.nombre}/{llm.modelo}",
+            "prompt_usado": f"{instrucciones}\n\n{usuario}",
+            "respuesta_modelo": respuesta,
+        }
+
+    @app.post("/ia/sugerir-asuntos-clave")
+    def sugerir_asuntos_clave(solicitud: SolicitudSugerirAsuntosClave, request: Request) -> dict[str, Any]:
+        """Punto 3 del candado pedagógico: asuntos clave de la 5.1 (B7c, 2026-10-08). Como las otras dos,
+        **no guarda nada**, responde también sin base (`respaldo`) y da 503 sin modelo. Detalle en
+        app/asuntos.py."""
+        llm = _llm_o_503(request)
+        repositorio: Repositorio = request.app.state.repositorio
+        perfil = texto_del_perfil(solicitud.perfil_entidad.model_dump())[:MAX_CARACTERES_PERFIL]
+        riesgos = [asuntos.RiesgoEntrada(r.descripcion, r.categoria, r.nivel) for r in solicitud.riesgos]
+        fragmentos, respaldo = _recuperar_con_respaldo(
+            request,
+            lambda: asuntos.recuperar_para(
+                repositorio,
+                request.app.state.embebedor,
+                perfil,
+                riesgos,
+                solicitud.top_k,
+                contexto_proyecto.consultas(solicitud.contexto),
+            ),
+        )
+        secciones, secciones_recortadas = contexto_proyecto.secciones(solicitud.contexto)
+        usuario = asuntos.armar_prompt(
+            perfil, riesgos, fragmentos, solicitud.asuntos_existentes, solicitud.maximo, secciones
+        )
+        instrucciones = asuntos.sistema(fragmentos)
+        try:
+            respuesta = llm.generar_json(instrucciones, usuario, asuntos.esquema(solicitud.maximo))
+        except ProveedorNoDisponible as ex:
+            log.warning("Asuntos clave del proyecto %s: %s", solicitud.proyecto_id, ex)
+            raise HTTPException(status_code=503, detail="El modelo de lenguaje no respondió.") from ex
+        sugerencias = asuntos.depurar(respuesta, fragmentos, solicitud.asuntos_existentes, solicitud.maximo)
+        log.info(
+            "Proyecto %s: %s asuntos clave sugeridos (%s fragmentos, %s)",
+            solicitud.proyecto_id,
+            len(sugerencias),
+            len(fragmentos),
+            respaldo,
+        )
+        return {
+            "sugerencias": sugerencias,
+            "fragmentos": [
+                {
+                    "documento_id": f.documento_id,
+                    "referencia": referencia_de(f),
+                    "distancia": round(f.distancia, 4),
+                }
+                for f in fragmentos
+            ],
+            "contexto_recortado": secciones_recortadas,
             "respaldo": respaldo,
             "modelo": f"{llm.nombre}/{llm.modelo}",
             "prompt_usado": f"{instrucciones}\n\n{usuario}",
