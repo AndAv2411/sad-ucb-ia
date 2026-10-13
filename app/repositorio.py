@@ -1,5 +1,6 @@
 """Acceso a nia_fragmento. Este servicio es el único que inserta y borra fragmentos (HANDOFF.md §7)."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -41,9 +42,11 @@ class Repositorio(Protocol):
 
     def eliminar_fragmentos(self, documento_id: int) -> int: ...
 
-    def buscar_similares(self, vector: list[float], limite: int) -> list[FragmentoRecuperado]: ...
+    def buscar_similares(
+        self, vector: list[float], limite: int, excluir: Sequence[int] = ()
+    ) -> list[FragmentoRecuperado]: ...
 
-    def contar_fragmentos(self) -> int: ...
+    def contar_fragmentos(self, excluir: Sequence[int] = ()) -> int: ...
 
     def estado_base(self) -> EstadoBase: ...
 
@@ -94,22 +97,47 @@ class RepositorioPostgres:
             cursor.execute("DELETE FROM nia_fragmento WHERE documento_id = %s", (documento_id,))
             return cursor.rowcount
 
-    def buscar_similares(self, vector: list[float], limite: int) -> list[FragmentoRecuperado]:
+    def buscar_similares(
+        self, vector: list[float], limite: int, excluir: Sequence[int] = ()
+    ) -> list[FragmentoRecuperado]:
         """Los `limite` fragmentos más cercanos por distancia coseno (`<=>`), que es la que indexa
         idx_nia_fragmento_embedding (HNSW, vector_cosine_ops): con otro operador la consulta no usaría el
-        índice y recorrería la tabla entera."""
-        with self._conectar() as conexion, conexion.cursor() as cursor:
+        índice y recorrería la tabla entera.
+
+        `excluir` (2026-10-09): documentos que no se consultan en esta sugerencia (el backend decide cuáles,
+        por el uso que el administrador les dio). El índice HNSW filtra **después** de buscar: devuelve sus
+        candidatos y recién ahí se descartan los excluidos, así que si los más cercanos eran de un documento
+        excluido podían quedar menos de `limite`, o ninguno. Con la búsqueda iterativa de pgvector (0.8) el
+        índice sigue buscando hasta completarlos; `relaxed_order` puede devolverlos un poco desordenados, y se
+        reordenan acá."""
+        if not excluir:
+            with self._conectar() as conexion, conexion.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id, documento_id, titulo, contenido, nia_referencia, "
+                    "embedding <=> %s::vector AS d FROM nia_fragmento WHERE modelo_embedding = %s "
+                    "ORDER BY embedding <=> %s::vector LIMIT %s",
+                    (vector, self._modelo, vector, limite),
+                )
+                return [FragmentoRecuperado(*fila) for fila in cursor.fetchall()]
+        with self._conectar() as conexion, conexion.transaction(), conexion.cursor() as cursor:
+            cursor.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
             cursor.execute(
                 "SELECT id, documento_id, titulo, contenido, nia_referencia, embedding <=> %s::vector AS d "
-                "FROM nia_fragmento WHERE modelo_embedding = %s ORDER BY embedding <=> %s::vector LIMIT %s",
-                (vector, self._modelo, vector, limite),
+                "FROM nia_fragmento WHERE modelo_embedding = %s AND NOT (documento_id = ANY(%s)) "
+                "ORDER BY embedding <=> %s::vector LIMIT %s",
+                (vector, self._modelo, list(excluir), vector, limite),
             )
-            return [FragmentoRecuperado(*fila) for fila in cursor.fetchall()]
+            filas = [FragmentoRecuperado(*fila) for fila in cursor.fetchall()]
+        return sorted(filas, key=lambda f: f.distancia)
 
-    def contar_fragmentos(self) -> int:
-        """Solo los que la búsqueda puede usar: los del modelo actual."""
+    def contar_fragmentos(self, excluir: Sequence[int] = ()) -> int:
+        """Solo los que la búsqueda puede usar: los del modelo actual, sin los documentos excluidos."""
         with self._conectar() as conexion, conexion.cursor() as cursor:
-            cursor.execute("SELECT count(*) FROM nia_fragmento WHERE modelo_embedding = %s", (self._modelo,))
+            cursor.execute(
+                "SELECT count(*) FROM nia_fragmento "
+                "WHERE modelo_embedding = %s AND NOT (documento_id = ANY(%s))",
+                (self._modelo, list(excluir)),
+            )
             return cursor.fetchone()[0]
 
     def estado_base(self) -> EstadoBase:

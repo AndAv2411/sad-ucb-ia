@@ -6,6 +6,7 @@ backend, y el cliente que lo consume es `shared/ia/HttpIaClient` allí.
 
 import logging
 import threading
+from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
@@ -77,6 +78,9 @@ class SolicitudSugerirRiesgos(BaseModel):
     contexto: contexto_proyecto.ContextoProyecto | None = None
     # Los ciclos de auditoría del proyecto: si hay, cada sugerencia se cuelga de uno (2026-09-30).
     ciclos: list[str] = Field(default_factory=list, max_length=100)
+    # Documentos de la base que esta sugerencia no consulta (2026-10-09): los que el administrador limitó a
+    # otros usos.
+    excluir_documentos: list[int] = Field(default_factory=list, max_length=1000)
 
 
 class RiesgoParaProcedimientos(BaseModel):
@@ -105,6 +109,9 @@ class SolicitudSugerirAsuntosClave(BaseModel):
     maximo: int = Field(default=3, ge=1, le=5)
     top_k: int = Field(default=6, ge=1, le=10)
     contexto: contexto_proyecto.ContextoProyecto | None = None
+    # Documentos de la base que esta sugerencia no consulta (2026-10-09): los que el administrador limitó a
+    # otros usos.
+    excluir_documentos: list[int] = Field(default_factory=list, max_length=1000)
 
 
 class SolicitudSugerirProcedimientos(BaseModel):
@@ -115,6 +122,9 @@ class SolicitudSugerirProcedimientos(BaseModel):
     por_riesgo: int = Field(default=2, ge=1, le=4)
     top_k: int = Field(default=6, ge=1, le=10)
     contexto: contexto_proyecto.ContextoProyecto | None = None
+    # Documentos de la base que esta sugerencia no consulta (2026-10-09): los que el administrador limitó a
+    # otros usos.
+    excluir_documentos: list[int] = Field(default_factory=list, max_length=1000)
 
 
 def crear_app(
@@ -229,7 +239,9 @@ def crear_app(
                 request.app.state.embebedor,
                 consultas_de_busqueda(contexto, contexto_proyecto.consultas(solicitud.contexto)),
                 solicitud.top_k,
+                solicitud.excluir_documentos,
             ),
+            solicitud.excluir_documentos,
         )
         secciones, secciones_recortadas = contexto_proyecto.secciones(solicitud.contexto)
         usuario = armar_prompt(
@@ -290,7 +302,9 @@ def crear_app(
                 riesgos,
                 solicitud.top_k,
                 contexto_proyecto.consultas(solicitud.contexto),
+                solicitud.excluir_documentos,
             ),
+            solicitud.excluir_documentos,
         )
         secciones, secciones_recortadas = contexto_proyecto.secciones(solicitud.contexto)
         usuario = procedimientos.armar_prompt(
@@ -356,7 +370,9 @@ def crear_app(
                 riesgos,
                 solicitud.top_k,
                 contexto_proyecto.consultas(solicitud.contexto),
+                solicitud.excluir_documentos,
             ),
+            solicitud.excluir_documentos,
         )
         secciones, secciones_recortadas = contexto_proyecto.secciones(solicitud.contexto)
         usuario = asuntos.armar_prompt(
@@ -433,10 +449,11 @@ def _llm_o_503(request: Request) -> ProveedorLlm:
     return llm
 
 
-def _recuperar_con_respaldo(request: Request, buscar) -> tuple[list, str]:
+def _recuperar_con_respaldo(request: Request, buscar, excluir: Sequence[int] = ()) -> tuple[list, str]:
     """Los fragmentos para el prompt y cuánto respaldo normativo tuvo la consulta. Con la base vacía ni se
-    busca: no hay contra qué, y embeber las consultas cuesta tiempo."""
-    if request.app.state.repositorio.contar_fragmentos() == 0:
+    busca: no hay contra qué, y embeber las consultas cuesta tiempo. «Vacía» es para esta sugerencia: sin los
+    documentos que el administrador limitó a otros usos."""
+    if request.app.state.repositorio.contar_fragmentos(excluir) == 0:
         return [], RESPALDO_BASE_VACIA
     fragmentos = buscar()
     return fragmentos, RESPALDO_NORMATIVO if fragmentos else RESPALDO_SIN_RELEVANTES

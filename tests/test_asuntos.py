@@ -143,8 +143,8 @@ class RepositorioPorConsulta(RepositorioFalso):
         super().__init__()
         self.listas = list(listas)
 
-    def buscar_similares(self, vector, limite):
-        return self.listas.pop(0)[:limite]
+    def buscar_similares(self, vector, limite, excluir=()):
+        return [f for f in self.listas.pop(0) if f.documento_id not in excluir][:limite]
 
 
 def test_cada_consulta_trae_su_fragmento_aunque_la_general_quede_mas_cerca():
@@ -229,3 +229,14 @@ def test_endpoint_responde_sin_riesgos_y_sin_base(cliente_ia, repositorio, llm):
 
 def test_endpoint_limita_el_maximo(cliente_ia):
     assert _pedir(cliente_ia, maximo=6).status_code == 422
+
+
+def test_la_recuperacion_variada_respeta_los_documentos_excluidos():
+    """2026-10-09: lo que el backend excluye no entra aunque sea lo más cercano de su consulta."""
+    texto = "x" * 100
+    excluido = fragmento(1, "NIA 330", contenido=texto, documento_id=9, distancia=0.1)
+    otro = fragmento(2, "NIA 315", contenido=texto, documento_id=8, distancia=0.2)
+    elegidos = asuntos.recuperar_variado(
+        RepositorioPorConsulta([[excluido, otro]]), EmbebedorFalso(), ["a"], 2, excluir=[9]
+    )
+    assert [f.id for f in elegidos] == [2]

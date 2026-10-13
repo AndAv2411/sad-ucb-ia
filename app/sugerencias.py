@@ -16,6 +16,7 @@ reales nunca llegan acá, y por lo tanto tampoco al proveedor del modelo de leng
 
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -193,13 +194,17 @@ def consultas_de_busqueda(contexto: ContextoRecortado, adicionales: list[str] | 
 
 
 def recuperar(
-    repositorio: Repositorio, embebedor: Embebedor, consultas: list[str], top_k: int
+    repositorio: Repositorio,
+    embebedor: Embebedor,
+    consultas: list[str],
+    top_k: int,
+    excluir: Sequence[int] = (),
 ) -> list[FragmentoRecuperado]:
     """Los `top_k` fragmentos más cercanos a cualquiera de las consultas, sin repetir, con tope por norma y
     sin los que quedan más allá de `UMBRAL_DISTANCIA`."""
     mejores: dict[int, FragmentoRecuperado] = {}
     for vector in embebedor.embeber(consultas):
-        for f in repositorio.buscar_similares(vector, top_k * 2):
+        for f in repositorio.buscar_similares(vector, top_k * 2, excluir):
             if f.distancia > UMBRAL_DISTANCIA:
                 continue
             if f.id not in mejores or f.distancia < mejores[f.id].distancia:

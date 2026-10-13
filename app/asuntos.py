@@ -21,6 +21,7 @@ mismas defensas. Lo propio de acá:
 
 import copy
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -157,14 +158,19 @@ def recuperar_para(
     riesgos: list[RiesgoEntrada],
     top_k: int,
     adicionales: list[str] | None = None,
+    excluir: Sequence[int] = (),
 ) -> list[FragmentoRecuperado]:
     return recuperar_variado(
-        repositorio, embebedor, consultas_de_busqueda(perfil, riesgos, adicionales), top_k
+        repositorio, embebedor, consultas_de_busqueda(perfil, riesgos, adicionales), top_k, excluir
     )
 
 
 def recuperar_variado(
-    repositorio: Repositorio, embebedor: Embebedor, consultas: list[str], top_k: int
+    repositorio: Repositorio,
+    embebedor: Embebedor,
+    consultas: list[str],
+    top_k: int,
+    excluir: Sequence[int] = (),
 ) -> list[FragmentoRecuperado]:
     """Los `top_k` fragmentos para el prompt, **por rondas de consultas**: en cada ronda, cada consulta (el
     tema, cada riesgo, el contexto) aporta su fragmento más cercano que todavía no esté, hasta `POR_FUENTE`
@@ -175,7 +181,7 @@ def recuperar_variado(
         resultados.append(
             [
                 f
-                for f in repositorio.buscar_similares(vector, top_k * 2)
+                for f in repositorio.buscar_similares(vector, top_k * 2, excluir)
                 if f.distancia <= UMBRAL_DISTANCIA and len(compactar(f.contenido)) >= MIN_CARACTERES_FRAGMENTO
             ]
         )

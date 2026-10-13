@@ -420,3 +420,26 @@ def test_el_prompt_rotula_cada_fragmento_con_su_etiqueta_y_su_fuente():
     assert "[F1 · NIA 315] Texto de la 315" in prompt
     assert "[F2 · Asuntos Clave de Auditoria] Ejemplo de asunto clave" in prompt
     assert "fuente (la etiqueta del fragmento" in prompt
+
+
+def test_los_documentos_excluidos_no_se_consultan(cliente_ia, repositorio, llm):
+    """2026-10-09: el administrador limita un documento a ciertos usos de la IA (la guía de asuntos clave,
+    solo a la 5.1), y el backend manda en las demás sugerencias los documentos que no se consultan."""
+    repositorio.recuperables = [
+        fragmento(1, "NIA 315", documento_id=10),
+        fragmento(2, None, titulo="Asuntos Clave de Auditoria", documento_id=20),
+    ]
+    llm.respuesta = {"sugerencias": [_sugerencia()]}
+    r = cliente_ia.post("/ia/sugerir-riesgos", json={"proyecto_id": 1, "excluir_documentos": [20]})
+    assert r.status_code == 200
+    assert [f["referencia"] for f in r.json()["fragmentos"]] == ["NIA 315"]
+    assert repositorio.excluidos == [20]
+    assert "Asuntos Clave de Auditoria" not in llm.pedidos[0][1]
+
+
+def test_si_todo_esta_excluido_responde_como_sin_base_y_sin_buscar(cliente_ia, repositorio, llm):
+    repositorio.recuperables = [fragmento(2, None, titulo="Asuntos Clave de Auditoria", documento_id=20)]
+    llm.respuesta = {"sugerencias": [_sugerencia()]}
+    r = cliente_ia.post("/ia/sugerir-riesgos", json={"proyecto_id": 1, "excluir_documentos": [20]})
+    assert r.json()["respaldo"] == "BASE_VACIA"
+    assert getattr(repositorio, "busquedas", 0) == 0

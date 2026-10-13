@@ -121,6 +121,26 @@ class TestRepositorioPostgres:
         assert propios[0].nia_referencia == "NIA 999"
         assert repo.contar_fragmentos() >= 2
 
+    def test_excluir_un_documento_no_deja_la_busqueda_corta(self, documento_de_prueba):
+        """2026-10-09: el índice HNSW filtra después de buscar. Con 60 fragmentos de un documento excluido
+        como los más cercanos (más que los 40 candidatos que da el índice por defecto), sin la búsqueda
+        iterativa de pgvector la consulta volvía corta o vacía; con ella, trae los `limite` más cercanos de
+        los demás, en orden."""
+        repo = RepositorioPostgres(CONFIG.database_url, CONFIG.modelo_embeddings)
+        if repo.contar_fragmentos() < 5:
+            pytest.skip("la base no tiene otros fragmentos para comparar")
+        cerca = [1.0] * 192 + [0.0] * 192
+        repo.reemplazar_fragmentos(
+            documento_de_prueba, "P", [Fragmento(f"cerca {i}", None) for i in range(60)], [cerca] * 60
+        )
+        sin_excluir = repo.buscar_similares(cerca, 5)
+        assert all(f.documento_id == documento_de_prueba for f in sin_excluir)
+        con_excluir = repo.buscar_similares(cerca, 5, [documento_de_prueba])
+        assert len(con_excluir) == 5
+        assert all(f.documento_id != documento_de_prueba for f in con_excluir)
+        assert [f.distancia for f in con_excluir] == sorted(f.distancia for f in con_excluir)
+        assert repo.contar_fragmentos([documento_de_prueba]) == repo.contar_fragmentos() - 60
+
     def test_los_fragmentos_de_otro_modelo_no_se_buscan_ni_se_cuentan(self, documento_de_prueba):
         """V54 (2026-10-08): vectores de otro modelo de embeddings no son comparables, aunque tengan la misma
         dimensión. La búsqueda los ignora y el estado de la base los cuenta como desactualizados."""

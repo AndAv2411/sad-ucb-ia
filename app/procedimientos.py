@@ -17,6 +17,7 @@ Lo propio de acá:
   queda vacía y el estudiante la escribe.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -137,8 +138,9 @@ def recuperar_para(
     riesgos: list[RiesgoEntrada],
     top_k: int,
     adicionales: list[str] | None = None,
+    excluir: Sequence[int] = (),
 ) -> list[FragmentoRecuperado]:
-    return recuperar(repositorio, embebedor, consultas_de_busqueda(riesgos, adicionales), top_k)
+    return recuperar(repositorio, embebedor, consultas_de_busqueda(riesgos, adicionales), top_k, excluir)
 
 
 def armar_prompt(

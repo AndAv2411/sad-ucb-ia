@@ -86,12 +86,15 @@ class RepositorioFalso:
     # devuelve esos fragmentos en ese orden, sin mirar el vector.
     recuperables: list[FragmentoRecuperado] = []
 
-    def buscar_similares(self, vector, limite):
+    def buscar_similares(self, vector, limite, excluir=()):
         self.busquedas = getattr(self, "busquedas", 0) + 1
-        return self.recuperables[:limite]
+        self.excluidos = list(excluir)
+        return [f for f in self.recuperables if f.documento_id not in excluir][:limite]
 
-    def contar_fragmentos(self):
-        return len(self.recuperables) + sum(len(v) for v in self.fragmentos.values())
+    def contar_fragmentos(self, excluir=()):
+        return len([f for f in self.recuperables if f.documento_id not in excluir]) + sum(
+            len(v) for d, v in self.fragmentos.items() if d not in excluir
+        )
 
     desactualizados = 0
 
