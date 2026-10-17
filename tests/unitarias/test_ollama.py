@@ -97,5 +97,5 @@ def test_el_estado_confirma_el_modelo_presente():
 
 def test_el_proveedor_se_elige_por_configuracion():
     assert crear_proveedor(Configuracion(llm_proveedor="ollama")).nombre == "ollama"
-    with pytest.raises(ValueError, match="solo existe 'ollama'"):
-        crear_proveedor(Configuracion(llm_proveedor="gemini"))
+    with pytest.raises(ValueError, match="Existen 'ollama' y 'gemini'"):
+        crear_proveedor(Configuracion(llm_proveedor="otro"))

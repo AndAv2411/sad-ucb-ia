@@ -1,8 +1,8 @@
 """El modelo de lenguaje, detrás de una interfaz: el proveedor se elige por configuración.
 
-Hoy existe un solo proveedor, Ollama, para la demostración con un modelo local. El día que se use Gemini se
-agrega otro adaptador que cumpla `ProveedorLlm` y se cambia `SAD_UCB_IA_LLM_PROVEEDOR`; nada más del
-servicio cambia, y como los embeddings no dependen del proveedor, tampoco hay que reindexar.
+Hay dos: Ollama (`ollama`), un modelo local para la demostración y el piloto, y Gemini (`gemini`), en la nube,
+para el despliegue final. Se elige con `SAD_UCB_IA_LLM_PROVEEDOR`; nada más del servicio cambia, y como los
+embeddings no dependen del proveedor, tampoco hay que reindexar.
 """
 
 from typing import Any, Protocol
@@ -44,6 +44,20 @@ def crear_proveedor(config: Configuracion) -> ProveedorLlm:
             mantener_cargado=config.llm_mantener_cargado,
             timeout=config.llm_timeout_segundos,
         )
+    if proveedor == "gemini":
+        from app.llm.gemini import ProveedorGemini
+
+        clave = config.gemini_clave.get_secret_value().strip()
+        if not clave:
+            raise ValueError("Con SAD_UCB_IA_LLM_PROVEEDOR=gemini hace falta SAD_UCB_IA_GEMINI_CLAVE.")
+        return ProveedorGemini(
+            url=config.gemini_url,
+            modelo=config.gemini_modelo,
+            clave=clave,
+            temperatura=config.llm_temperatura,
+            timeout=config.llm_timeout_segundos,
+        )
     raise ValueError(
-        f"Proveedor de modelo de lenguaje no soportado: {config.llm_proveedor!r}. Hoy solo existe 'ollama'."
+        f"Proveedor de modelo de lenguaje no soportado: {config.llm_proveedor!r}. "
+        "Existen 'ollama' y 'gemini'."
     )

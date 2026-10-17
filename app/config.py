@@ -1,5 +1,6 @@
 """Configuración del servicio, leída de variables de entorno con el prefijo SAD_UCB_IA_."""
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,7 +28,8 @@ class Configuracion(BaseSettings):
     max_tamano_bytes: int = 25 * 1024 * 1024  # el mismo tope que el backend para cualquier archivo
 
     # --- Modelo de lenguaje ---
-    # "ollama" para la demostración local; el proveedor es intercambiable sin tocar el resto del servicio.
+    # "ollama" para la demostración local y "gemini" para el despliegue final; el proveedor es intercambiable
+    # sin tocar el resto del servicio.
     llm_proveedor: str = "ollama"
     ollama_url: str = "http://localhost:11434"
     ollama_modelo: str = "llama3.1:8b"
@@ -44,3 +46,10 @@ class Configuracion(BaseSettings):
     # primera consulta suma ~40 s de carga: con 120 s se cortaba (2026-09-29). 240 s sigue por debajo del
     # tope del backend (sad-ucb.ia.timeout-respuesta, 5 min), que es el que tiene que cortar último.
     llm_timeout_segundos: float = 240.0
+
+    # --- Gemini (SAD_UCB_IA_LLM_PROVEEDOR=gemini) ---
+    # La clave sale de un secreto (en Cloud Run, Secret Manager montado como variable), nunca de un archivo
+    # del repo. SecretStr para que no se imprima si alguien vuelca la configuración.
+    gemini_clave: SecretStr = SecretStr("")
+    gemini_modelo: str = "gemini-2.5-flash"
+    gemini_url: str = "https://generativelanguage.googleapis.com/v1beta"

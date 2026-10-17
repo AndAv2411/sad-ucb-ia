@@ -64,8 +64,12 @@ Todo llega **ya enmascarado** desde el backend (`ENTIDAD_01`, `PERSONA_01`…): 
 ## Decisiones de diseño
 
 **El proveedor del modelo de lenguaje es intercambiable.** Para la demostración se usa un modelo local con
-Ollama, sin depender de una cuenta de pago. Todo el acceso pasa por `app/llm/ProveedorLlm`: usar Gemini es
-escribir un adaptador más y cambiar `SAD_UCB_IA_LLM_PROVEEDOR`. Nada más del servicio cambia.
+Ollama, sin depender de una cuenta de pago; para el despliegue final, Gemini (`app/llm/gemini.py`, por la API REST,
+con la salida restringida al mismo esquema JSON). Todo el acceso pasa por `app/llm/ProveedorLlm` y se elige con
+`SAD_UCB_IA_LLM_PROVEEDOR` (`ollama` o `gemini`, con `SAD_UCB_IA_GEMINI_CLAVE`). Nada más del servicio cambia.
+
+**Imagen de contenedor.** `Dockerfile` (para Cloud Run): dependencias de `uv.lock`, el modelo de embeddings
+descargado al construir (un arranque en frío no lo baja) y el puerto de `PORT`.
 
 **Los embeddings no dependen de ese proveedor, a propósito.** Vectores de modelos distintos no son comparables:
 si los embeddings salieran de Ollama, pasar a Gemini obligaría a reindexar toda la base de conocimientos. Se
