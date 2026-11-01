@@ -39,6 +39,7 @@ from app.sugerencias import (
     parecidas,
     raices,
     referencia_de,
+    sin_etiquetas,
 )
 
 # El largo de `asunto_clave.titulo` (V53).
@@ -70,7 +71,8 @@ SISTEMA = (
     "en español neutro y con los términos de Bolivia (estados financieros, no cuentas anuales; asuntos "
     "clave, no cuestiones clave); los ejemplos de los fragmentos son de otras entidades y de otro país: "
     "tómalos como modelo de redacción, sin copiar sus hechos, sus cifras ni sus normas locales (PGC, "
-    "ICAC); como fuente escribe solo la etiqueta de un fragmento entregado (F1, F2…); nombra una norma "
+    "ICAC); como fuente escribe solo la etiqueta de un fragmento entregado (F1, F2…), y no la escribas en "
+    "ningún otro campo; nombra una norma "
     "solo si aparece en los fragmentos; no repitas los asuntos ya registrados; los marcadores como "
     "ENTIDAD_01 son nombres ocultos a propósito: úsalos tal cual. El estudiante revisa tus sugerencias y "
     "decide si las acepta."
@@ -272,7 +274,7 @@ def depurar(
     for s in crudas:
         if not isinstance(s, dict):
             continue
-        titulo = compactar(_texto(s.get("titulo")))[:MAX_TITULO].strip()
+        titulo = sin_etiquetas(_texto(s.get("titulo")))[:MAX_TITULO].strip()
         if not titulo:
             continue
         propias = raices(titulo)
@@ -287,7 +289,7 @@ def depurar(
                 "criterio_normativo": criterio,
                 "respuesta_auditor": _campo(s.get("respuesta_auditor")),
                 "fuente": citar_fuente(_texto(s.get("fuente")), fragmentos),
-                "justificacion": compactar(_texto(s.get("justificacion")))[:MAX_JUSTIFICACION] or None,
+                "justificacion": sin_etiquetas(_texto(s.get("justificacion")))[:MAX_JUSTIFICACION] or None,
             }
         )
         if len(resultado) == maximo:
@@ -331,4 +333,4 @@ def criterio_respaldado(texto: str | None, fragmentos: list[FragmentoRecuperado]
 
 
 def _campo(valor: Any) -> str | None:
-    return compactar(_texto(valor))[:MAX_CAMPO] or None
+    return sin_etiquetas(_texto(valor))[:MAX_CAMPO] or None

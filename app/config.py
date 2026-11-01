@@ -51,5 +51,15 @@ class Configuracion(BaseSettings):
     # La clave sale de un secreto (en Cloud Run, Secret Manager montado como variable), nunca de un archivo
     # del repo. SecretStr para que no se imprima si alguien vuelca la configuración.
     gemini_clave: SecretStr = SecretStr("")
-    gemini_modelo: str = "gemini-2.5-flash"
+    # 3.5 Flash-Lite (2026-10-28): la familia 2.5 ya no se habilita a cuentas nuevas y la 3.1 Flash-Lite
+    # se apaga en mayo de 2027; esta no tiene fecha de apagado y cuesta lo mismo que la 2.5 Flash.
+    # Se cambia por variable de entorno.
+    gemini_modelo: str = "gemini-3.5-flash-lite"
+    # «minimal», «low», «medium» o «high»; vacío, el del modelo. «low»: un poco de razonamiento para
+    # sugerir, sin encarecer de más la salida (el razonamiento se cobra como salida).
+    gemini_razonamiento: str = "low"
+    # Tope de la respuesta, razonamiento incluido, para acotar el costo de cada consulta: 8.192 tokens a
+    # 2,50 USD por millón son 0,02 USD. Holgado frente a los 700 a 800 medidos con el modelo local.
+    # 0, sin tope.
+    gemini_max_salida: int = 8192
     gemini_url: str = "https://generativelanguage.googleapis.com/v1beta"

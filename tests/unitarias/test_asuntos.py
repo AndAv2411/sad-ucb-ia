@@ -240,3 +240,27 @@ def test_la_recuperacion_variada_respeta_los_documentos_excluidos():
         RepositorioPorConsulta([[excluido, otro]]), EmbebedorFalso(), ["a"], 2, excluir=[9]
     )
     assert [f.id for f in elegidos] == [2]
+
+
+def test_quita_las_etiquetas_de_todos_los_campos_de_texto():
+    [s] = depurar(
+        {
+            "sugerencias": [
+                _a(
+                    titulo="Inventarios (F1)",
+                    practica_empresa="No revisa la obsolescencia (F2).",
+                    respuesta_auditor="Observará el recuento [F1].",
+                    justificacion="Es el riesgo más alto (F1, F2).",
+                    fuente="F2",
+                )
+            ]
+        },
+        NORMAS,
+        [],
+        3,
+    )
+    assert s["titulo"] == "Inventarios"
+    assert s["practica_empresa"] == "No revisa la obsolescencia."
+    assert s["respuesta_auditor"] == "Observará el recuento."
+    assert s["justificacion"] == "Es el riesgo más alto."
+    assert s["fuente"] == "Asuntos Clave de Auditoria"

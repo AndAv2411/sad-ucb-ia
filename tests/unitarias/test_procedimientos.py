@@ -159,3 +159,26 @@ def test_endpoint_con_base_vacia_responde_sin_normas(cliente_ia, repositorio, ll
 def test_endpoint_con_normas_tiene_respaldo_normativo(cliente_ia, llm):
     assert _pedir(cliente_ia).json()["respaldo"] == "NORMATIVO"
     assert llm.pedidos[0][0] == procedimientos.SISTEMA
+
+
+def test_quita_las_etiquetas_del_texto_y_conserva_la_fuente():
+    [s] = depurar(
+        {
+            "sugerencias": [
+                _p(
+                    "R1",
+                    procedimiento="Confirmar saldos con clientes (F1)",
+                    justificacion="Responde al riesgo (R1), según F1.",
+                    fuente="F1",
+                )
+            ]
+        },
+        RIESGOS,
+        NORMAS,
+        [],
+        6,
+        2,
+    )
+    assert s["procedimiento"] == "Confirmar saldos con clientes"
+    assert s["justificacion"] == "Responde al riesgo."
+    assert s["referencia_nia"]

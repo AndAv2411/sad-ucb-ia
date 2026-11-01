@@ -31,6 +31,7 @@ from app.sugerencias import (
     parecidas,
     raices,
     recuperar,
+    sin_etiquetas,
 )
 
 ASERCIONES = [
@@ -62,7 +63,8 @@ SISTEMA = (
     "procedimientos de auditoría concretos que respondan a ese riesgo, fundamentados en los "
     "fragmentos de las Normas Internacionales de Auditoría (NIA) y de otros documentos que se te "
     "entregan. Reglas: responde en español; como fuente escribe solo la etiqueta de un fragmento "
-    "entregado (F1, F2…); no repitas los "
+    "entregado (F1, F2…); no escribas esas etiquetas, ni las de los riesgos (R1, R2…), en otros campos de "
+    "texto; no repitas los "
     "procedimientos que el programa ya tiene; los marcadores como ENTIDAD_01 son nombres ocultos a "
     "propósito: úsalos tal cual. El estudiante revisa tus sugerencias y decide si las acepta."
 )
@@ -219,7 +221,8 @@ def depurar(
         if not isinstance(s, dict):
             continue
         riesgo = por_etiqueta.get(compactar(str(s.get("riesgo", ""))).upper().strip("[]"))
-        texto = compactar(s.get("procedimiento") if isinstance(s.get("procedimiento"), str) else "")
+        crudo = s.get("procedimiento") if isinstance(s.get("procedimiento"), str) else ""
+        texto = sin_etiquetas(crudo, "FR")
         texto = texto[:MAX_PROCEDIMIENTO]
         if riesgo is None or not texto or cuantas.get(riesgo.id, 0) >= por_riesgo:
             continue
@@ -241,7 +244,7 @@ def depurar(
                 "asercion": asercion if asercion in ASERCIONES else None,
                 "cuenta": compactar(cuenta)[:MAX_CUENTA] or None,
                 "referencia_nia": citar_fuente(referencia, fragmentos),
-                "justificacion": compactar(justificacion)[:MAX_JUSTIFICACION] or None,
+                "justificacion": sin_etiquetas(justificacion, "FR")[:MAX_JUSTIFICACION] or None,
             }
         )
         if len(resultado) == maximo:

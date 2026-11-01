@@ -21,6 +21,7 @@ from app.sugerencias import (
     depurar,
     recortar,
     recuperar,
+    sin_etiquetas,
 )
 from tests.conftest import EmbebedorFalso, RepositorioFalso, fragmento
 
@@ -443,3 +444,65 @@ def test_si_todo_esta_excluido_responde_como_sin_base_y_sin_buscar(cliente_ia, r
     r = cliente_ia.post("/ia/sugerir-riesgos", json={"proyecto_id": 1, "excluir_documentos": [20]})
     assert r.json()["respaldo"] == "BASE_VACIA"
     assert getattr(repositorio, "busquedas", 0) == 0
+
+
+@pytest.mark.parametrize(
+    ("texto", "esperado"),
+    [
+        ("La facturación (F4) sugiere un riesgo alto.", "La facturación sugiere un riesgo alto."),
+        ("Falta conciliar [F1, F2].", "Falta conciliar."),
+        ("Falta conciliar (F1 y F2).", "Falta conciliar."),
+        ("Falta conciliar (fragmento F3).", "Falta conciliar."),
+        ("Falta conciliar [F2 · NIA 315].", "Falta conciliar."),
+        ("Hay que confirmar saldos, según F2.", "Hay que confirmar saldos."),
+        ("Hay que confirmar saldos de acuerdo con el fragmento F2.", "Hay que confirmar saldos."),
+        ("F2 exige confirmar saldos.", "La fuente citada exige confirmar saldos."),
+        ("Es material. F2 exige confirmarlo.", "Es material. La fuente citada exige confirmarlo."),
+        ("Como explica F3, el saldo es alto.", "Como explica la fuente citada, el saldo es alto."),
+    ],
+)
+def test_quita_las_etiquetas_de_fragmentos(texto, esperado):
+    assert sin_etiquetas(texto) == esperado
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "La factura F-1001 no tiene respaldo.",
+        "Según la NIA 315, el riesgo es alto.",
+        "Las cuentas de la familia F no cambian.",
+        "ENTIDAD_01 vendió a CLIENTE_001 en el F100 del proveedor.",
+    ],
+)
+def test_no_toca_lo_que_no_es_una_etiqueta(texto):
+    assert sin_etiquetas(texto) == texto
+
+
+def test_las_etiquetas_de_riesgos_solo_se_quitan_si_se_piden():
+    assert sin_etiquetas("Responde al riesgo (R1).") == "Responde al riesgo (R1)."
+    assert sin_etiquetas("Responde al riesgo (R1).", "FR") == "Responde al riesgo."
+
+
+def test_depurar_limpia_los_textos_y_conserva_la_fuente():
+    salida = depurar(
+        {
+            "sugerencias": [
+                {
+                    "descripcion": "Ventas sin respaldo (F1)",
+                    "categoria": "",
+                    "impacto": 4,
+                    "probabilidad": 3,
+                    "fuente": "F1",
+                    "justificacion": "Sale del perfil (F1).",
+                    "justificacion_nivel": "El monto es alto (F1).",
+                }
+            ]
+        },
+        [fragmento(1, "NIA 315")],
+        [],
+        5,
+    )
+    assert salida[0]["descripcion"] == "Ventas sin respaldo"
+    assert salida[0]["justificacion"] == "Sale del perfil."
+    assert salida[0]["justificacion_nivel"] == "El monto es alto."
+    assert salida[0]["referencia_nia"] == "NIA 315"

@@ -16,7 +16,7 @@ ESQUEMA = {"type": "object", "properties": {"sugerencias": {"type": "array"}}, "
 def _proveedor(manejador):
     return ProveedorGemini(
         url="https://gemini.test/v1beta",
-        modelo="gemini-2.5-flash",
+        modelo="gemini-3.5-flash-lite",
         clave="clave-de-prueba",
         temperatura=0.2,
         timeout=5,
@@ -46,7 +46,7 @@ def test_pide_la_salida_restringida_al_esquema_con_el_sistema_aparte():
         return _respuesta({"sugerencias": []})
 
     _proveedor(manejador).generar_json("sistema", "usuario", ESQUEMA)
-    assert recibido["ruta"] == "/v1beta/models/gemini-2.5-flash:generateContent"
+    assert recibido["ruta"] == "/v1beta/models/gemini-3.5-flash-lite:generateContent"
     assert recibido["generationConfig"]["responseJsonSchema"] == ESQUEMA
     assert recibido["generationConfig"]["responseMimeType"] == "application/json"
     assert recibido["generationConfig"]["temperature"] == 0.2
@@ -160,3 +160,49 @@ def test_la_clave_no_aparece_si_se_imprime_la_configuracion():
     config = Configuracion(llm_proveedor="gemini", gemini_clave="secreta")
     assert "secreta" not in repr(config)
     assert "secreta" not in str(config.model_dump())
+
+
+def _pedido(razonamiento, **extra):
+    recibido = {}
+
+    def manejador(peticion):
+        recibido.update(json.loads(peticion.content))
+        return _respuesta({"sugerencias": []})
+
+    ProveedorGemini(
+        url="https://gemini.test/v1beta",
+        modelo="gemini-3.5-flash-lite",
+        clave="k",
+        temperatura=0.2,
+        timeout=5,
+        transporte=httpx.MockTransport(manejador),
+        razonamiento=razonamiento,
+        **extra,
+    ).generar_json("s", "u", ESQUEMA)
+    return recibido["generationConfig"]
+
+
+def test_pide_el_nivel_de_razonamiento_configurado():
+    assert _pedido("Low")["thinkingConfig"] == {"thinkingLevel": "low"}
+
+
+def test_sin_nivel_de_razonamiento_usa_el_del_modelo():
+    assert "thinkingConfig" not in _pedido("")
+
+
+def test_el_razonamiento_por_defecto_es_low_y_llega_al_proveedor():
+    proveedor = crear_proveedor(Configuracion(llm_proveedor="gemini", gemini_clave="x"))
+    assert proveedor._razonamiento == "low"
+
+
+def test_pide_el_tope_de_salida_configurado():
+    assert _pedido("", max_salida=8192)["maxOutputTokens"] == 8192
+
+
+def test_sin_tope_de_salida_no_lo_manda():
+    assert "maxOutputTokens" not in _pedido("")
+
+
+def test_el_tope_de_salida_por_defecto_llega_al_proveedor():
+    proveedor = crear_proveedor(Configuracion(llm_proveedor="gemini", gemini_clave="k"))
+    assert proveedor._max_salida == 8192

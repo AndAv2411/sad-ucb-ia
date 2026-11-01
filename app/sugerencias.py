@@ -81,7 +81,7 @@ SISTEMA = (
     "riesgos de incorrección material para la matriz de riesgos de un encargo, fundamentados en los "
     "fragmentos de las Normas Internacionales de Auditoría (NIA) y de otros documentos que se te entregan. "
     "Reglas: responde en español; como fuente escribe solo la etiqueta de un fragmento entregado (F1, "
-    "F2…); no repitas los riesgos ya "
+    "F2…); no escribas esas etiquetas en ningún otro campo; no repitas los riesgos ya "
     "registrados; los marcadores como ENTIDAD_01 o CLIENTE_001 son nombres ocultos a propósito: úsalos tal "
     "cual y no inventes nombres reales. Tus sugerencias las revisa el estudiante, que decide si las acepta."
 )
@@ -302,7 +302,7 @@ def depurar(
     for s in crudas:
         if not isinstance(s, dict):
             continue
-        descripcion = compactar(_texto(s.get("descripcion")))[:MAX_DESCRIPCION]
+        descripcion = sin_etiquetas(_texto(s.get("descripcion")))[:MAX_DESCRIPCION]
         propias = raices(descripcion)
         if not descripcion or any(parecidas(propias, otra) for otra in vistas):
             continue
@@ -321,12 +321,12 @@ def depurar(
                 "referencia_nia": citar_fuente(
                     _texto(s.get("fuente") or s.get("referencia_nia")), fragmentos
                 ),
-                "justificacion": compactar(_texto(s.get("justificacion")))[:MAX_JUSTIFICACION] or None,
+                "justificacion": sin_etiquetas(_texto(s.get("justificacion")))[:MAX_JUSTIFICACION] or None,
                 # Por qué ese impacto y esa probabilidad (pedido del Dr. Mendoza, 2026-10-01): el
                 # estudiante la revisa y la guarda con el riesgo. Distinta de `justificacion`, que dice de
                 # dónde sale el riesgo.
                 "justificacion_nivel": (
-                    compactar(_texto(s.get("justificacion_nivel")))[:MAX_JUSTIFICACION] or None
+                    sin_etiquetas(_texto(s.get("justificacion_nivel")))[:MAX_JUSTIFICACION] or None
                 ),
             }
         )
@@ -455,6 +455,24 @@ def _texto(valor: Any) -> str:
 
 def compactar(texto: str | None) -> str:
     return re.sub(r"\s+", " ", texto or "").strip()
+
+
+def sin_etiquetas(texto: str | None, prefijos: str = "F") -> str:
+    """El texto sin las etiquetas internas del prompt (2026-10-31): F1 sirve para citar en el campo `fuente`,
+    pero el modelo a veces la escribe en el texto («… (F4) sugieren…») y al estudiante no le dice nada. La
+    instrucción del sistema lo pide, y esto lo garantiza."""
+    etiqueta = rf"\b[{prefijos}]\d{{1,2}}\b"
+    lista = rf"{etiqueta}(?:\s*(?:,|;|/|\by\b|\be\b)\s*{etiqueta})*"
+    articulo = r"(?:(?:el|los)\s+)?(?:fragmentos?\s+)?"
+    # «(F4)», «[F1, F2]», «(fragmento F3)», «[F2 · NIA 315]»: desaparecen enteras.
+    limpio = re.sub(rf"\s*[(\[]\s*{articulo}{lista}(?:\s*·[^)\]]*)?\s*[)\]]", "", texto or "", flags=re.I)
+    # «según F2», «, de acuerdo con el fragmento F2»: también.
+    citando = rf",?\s*\b(?:según|de acuerdo con|conforme a|como indica|ver)\s+{articulo}{lista}"
+    limpio = re.sub(citando, "", limpio, flags=re.I)
+    # Una etiqueta suelta es parte de la oración: se nombra sin el código.
+    limpio = re.sub(rf"\b{articulo}{lista}", "la fuente citada", limpio, flags=re.I).strip()
+    limpio = re.sub(r"(^|[.!?]\s+)la fuente citada", lambda m: f"{m.group(1)}La fuente citada", limpio)
+    return compactar(re.sub(r"\s+([,.;:])", r"\1", limpio))
 
 
 def _compactar_lineas(texto: str | None) -> str:

@@ -28,9 +28,16 @@ class ProveedorGemini:
         temperatura: float,
         timeout: float,
         transporte: httpx.BaseTransport | None = None,
+        razonamiento: str = "",
+        max_salida: int = 0,
     ):
         self.modelo = modelo
         self._temperatura = temperatura
+        # Nivel de razonamiento de los Gemini 3.x («minimal», «low», «medium», «high»); vacío, el del modelo.
+        # Flash-Lite viene en «minimal», pensado para extraer datos; sugerir riesgos y procedimientos pide
+        # un poco más.
+        self._razonamiento = razonamiento.strip().lower()
+        self._max_salida = max_salida
         self._http = httpx.Client(
             base_url=url.rstrip("/"),
             timeout=timeout,
@@ -50,6 +57,10 @@ class ProveedorGemini:
                 "responseJsonSchema": esquema,
             },
         }
+        if self._max_salida > 0:
+            cuerpo["generationConfig"]["maxOutputTokens"] = self._max_salida
+        if self._razonamiento:
+            cuerpo["generationConfig"]["thinkingConfig"] = {"thinkingLevel": self._razonamiento}
         try:
             respuesta = self._http.post(f"/models/{self.modelo}:generateContent", json=cuerpo)
         except httpx.HTTPError as ex:
@@ -86,10 +97,12 @@ class ProveedorGemini:
     def _registrar_tokens(self, datos: dict[str, Any]) -> None:
         uso = datos.get("usageMetadata") or {}
         if isinstance(uso.get("promptTokenCount"), int):
+            # El razonamiento se cobra como salida: se anota aparte para saber cuánto pesa en el costo.
             log.info(
-                "Gemini: %s tokens de entrada, %s de salida",
+                "Gemini: %s tokens de entrada, %s de salida y %s de razonamiento",
                 uso.get("promptTokenCount"),
                 uso.get("candidatesTokenCount"),
+                uso.get("thoughtsTokenCount", 0),
             )
 
     def precargar(self) -> None:

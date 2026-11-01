@@ -56,6 +56,8 @@ def crear_proveedor(config: Configuracion) -> ProveedorLlm:
             clave=clave,
             temperatura=config.llm_temperatura,
             timeout=config.llm_timeout_segundos,
+            razonamiento=config.gemini_razonamiento,
+            max_salida=config.gemini_max_salida,
         )
     raise ValueError(
         f"Proveedor de modelo de lenguaje no soportado: {config.llm_proveedor!r}. "
