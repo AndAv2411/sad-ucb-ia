@@ -10,6 +10,10 @@ Lo que el equipo ya escribió en otras sub-fases y que cambia qué riesgos o pro
 - **Muestreo (4.2)**, solo para procedimientos: la prueba que ya está diseñada.
 - **Asuntos clave (5.1)**, solo para procedimientos (2026-10-08): lo que más atención pide del encargo, y lo
   que el equipo ya dijo que hará el auditor.
+- **Factores de riesgo de fraude (4.3)**, desde el 2026-11-11: los que el equipo marcó como presentes, con su
+  observación, y la conclusión. La NIA 240 pide considerarlos al valorar los riesgos y al responder a ellos.
+- **Entendimiento de los ciclos (3.2)**, desde el 2026-11-11: cómo funciona cada proceso y qué mostró la
+  prueba de recorrido; ahí se ven los controles que faltan.
 
 Todo llega enmascarado desde el backend. Cada sección tiene su propio tope, porque el modelo lee 4.096
 tokens y el perfil, los cuestionarios, los fragmentos normativos y la respuesta ya ocupan la mayor parte; un
@@ -27,6 +31,8 @@ MAX_HALLAZGOS = 800
 MAX_OBSERVACIONES = 500
 MAX_MUESTREO = 500
 MAX_ASUNTOS_CLAVE = 700
+MAX_FRAUDE = 700
+MAX_ENTENDIMIENTO = 800
 MAX_CUENTAS = 10
 
 
@@ -73,6 +79,23 @@ class AsuntoClave(BaseModel):
     respuesta_auditor: str | None = None
 
 
+class FactorFraudePresente(BaseModel):
+    grupo: str = Field(max_length=100)
+    factor: str = Field(max_length=500)
+    observacion: str | None = None
+
+
+class Fraude(BaseModel):
+    presentes: list[FactorFraudePresente] = Field(default_factory=list, max_length=50)
+    conclusion: str | None = None
+
+
+class EntendimientoCiclo(BaseModel):
+    ciclo: str = Field(max_length=200)
+    narrativa_proceso: str | None = None
+    prueba_recorrido: str | None = None
+
+
 class ContextoProyecto(BaseModel):
     materialidad: Materialidad | None = None
     alcance: Alcance | None = None
@@ -83,6 +106,8 @@ class ContextoProyecto(BaseModel):
     # `muestreo` queda por compatibilidad: si llegan los dos, van todos.
     muestreos: list[Muestreo] = Field(default_factory=list, max_length=20)
     asuntos_clave: list[AsuntoClave] = Field(default_factory=list, max_length=30)
+    fraude: Fraude | None = None
+    entendimiento_ciclos: list[EntendimientoCiclo] = Field(default_factory=list, max_length=30)
 
 
 def secciones(contexto: ContextoProyecto | None) -> tuple[list[str], bool]:
@@ -167,6 +192,38 @@ def secciones(contexto: ContextoProyecto | None) -> tuple[list[str], bool]:
                     lineas.append(f"  {rotulo}: {_linea(valor)}")
         bloques.append(("ASUNTOS CLAVE DE AUDITORÍA (5.1)", "\n".join(lineas), MAX_ASUNTOS_CLAVE))
 
+    f = contexto.fraude
+    if f and (f.presentes or (f.conclusion and f.conclusion.strip())):
+        lineas = []
+        for p in f.presentes:
+            lineas.append(f"- [{_linea(p.grupo)}] {_linea(p.factor)}")
+            if p.observacion and p.observacion.strip():
+                lineas.append(f"  Observación del equipo: {_linea(p.observacion)}")
+        if not f.presentes:
+            lineas.append("El equipo no identificó factores de riesgo de fraude presentes.")
+        if f.conclusion and f.conclusion.strip():
+            lineas.append(f"Conclusión del equipo: {_linea(f.conclusion)}")
+        bloques.append(
+            ("FACTORES DE RIESGO DE FRAUDE IDENTIFICADOS (NIA 240, 4.3)", "\n".join(lineas), MAX_FRAUDE)
+        )
+
+    descritos_ciclos = []
+    for c in contexto.entendimiento_ciclos:
+        partes = [
+            f"  {rotulo}: {_linea(valor)}"
+            for rotulo, valor in (
+                ("Cómo funciona", c.narrativa_proceso),
+                ("Prueba de recorrido", c.prueba_recorrido),
+            )
+            if valor and valor.strip()
+        ]
+        if partes:
+            descritos_ciclos.append(f"- {_linea(c.ciclo)}\n" + "\n".join(partes))
+    if descritos_ciclos:
+        bloques.append(
+            ("ENTENDIMIENTO DE LOS CICLOS DE NEGOCIO (3.2)", "\n".join(descritos_ciclos), MAX_ENTENDIMIENTO)
+        )
+
     recortado = False
     salida = []
     for titulo, texto, tope in bloques:
@@ -198,6 +255,12 @@ def consultas(contexto: ContextoProyecto | None) -> list[str]:
         salida.append(
             "Procedimientos de auditoría para "
             + "; ".join(_linea(a.titulo) for a in contexto.asuntos_clave[:5])
+        )
+    # Con factores de fraude presentes, que entren los párrafos de la NIA 240 sobre su valoración y respuesta.
+    if contexto.fraude and contexto.fraude.presentes:
+        salida.append(
+            "Riesgos de incorrección material debida a fraude y respuestas del auditor: "
+            + "; ".join(_linea(p.factor) for p in contexto.fraude.presentes[:3])
         )
     return salida
 

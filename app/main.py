@@ -61,6 +61,10 @@ class PerfilEntidad(BaseModel):
     marco_normativo: str | None = None
     factores_economicos: str | None = None
     objetivos_estrategias: str | None = None
+    # Desde el 2026-11-11 (V69 del backend): NIA 250 en la 1.1; entorno de TI y partes relacionadas en la 1.2.
+    cumplimiento_leyes: str | None = None
+    entorno_ti: str | None = None
+    partes_relacionadas: str | None = None
 
 
 class CuestionarioEntrada(BaseModel):

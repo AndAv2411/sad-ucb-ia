@@ -28,7 +28,7 @@ from app.repositorio import FragmentoRecuperado, Repositorio
 # ~5 × 150: con el prompt fijo quedan ~1.500 tokens para la respuesta, holgados para cinco sugerencias.
 # Bajaron de 1.800 y 3.600 el 2026-09-29, para dejar lugar a las secciones de `contexto.py` (materialidad,
 # alcance, hallazgos, observaciones) sin pasar de la ventana de 4.096 tokens.
-MAX_CARACTERES_PERFIL = 1500
+MAX_CARACTERES_PERFIL = 2000  # 1500 hasta el 2026-11-11, cuando el perfil sumó tres apartados
 MAX_CARACTERES_CUESTIONARIOS = 3000
 MAX_CARACTERES_CONSULTA = 400
 MAX_CONSULTAS = 8
@@ -67,6 +67,9 @@ ETIQUETAS_PERFIL = {
     "marco_normativo": "Marco normativo",
     "factores_economicos": "Factores económicos actuales",
     "objetivos_estrategias": "Objetivos y estrategias",
+    "cumplimiento_leyes": "Cumplimiento de leyes y regulaciones (NIA 250)",
+    "entorno_ti": "Entorno de tecnología de la información",
+    "partes_relacionadas": "Partes relacionadas",
 }
 
 # Siempre se busca también por el tema en sí: si el perfil y los cuestionarios están casi vacíos, la
