@@ -243,14 +243,20 @@ def armar_prompt(
         f"\nSugiere {maximo} asuntos clave distintos de esta auditoría, los de mayor significatividad. "
         "Para cada uno: titulo (pocas palabras: el área o el asunto); practica_empresa (dos o tres "
         "oraciones: qué hace la entidad con este asunto y por qué pide atención, con datos del proyecto); "
-        "criterio_normativo (una o dos oraciones: qué exige el marco normativo sobre este asunto); "
         "respuesta_auditor (dos o tres oraciones, en futuro: qué procedimientos aplicará el auditor; es la "
         "planificación y todavía no hay resultados, y el auditor no corrige los registros de la entidad); "
+        # 2026-11-25: el criterio va atado a su fuente. Antes la fuente era «el fragmento que más se relaciona
+        # con el asunto», y un criterio contable (ingresos por grado de avance) salía citando la NIA 701, que
+        # trata de cómo comunicar los asuntos clave y no dice nada de eso.
         + (
-            "fuente (la etiqueta del fragmento de la base de conocimientos que más se relaciona con el "
-            "asunto, como F1: solo la etiqueta, nunca el nombre de una sección de arriba); "
+            "criterio_normativo (una o dos oraciones: qué exige el marco contable o de auditoría sobre este "
+            "asunto en particular, no qué es un asunto clave ni cómo se comunica); fuente (la etiqueta del "
+            "fragmento que dice lo que escribiste en criterio_normativo, como F1: solo la etiqueta, nunca el "
+            "nombre de una sección de arriba; vacía si ningún fragmento lo dice, y entonces no nombres "
+            "normas en criterio_normativo); "
             if fragmentos
-            else "fuente (déjala vacía: no hay fragmentos); "
+            else "criterio_normativo (una o dos oraciones: qué exige el marco normativo sobre este asunto); "
+            "fuente (déjala vacía: no hay fragmentos); "
         )
         + "y justificacion (una oración con tus palabras: por qué es un asunto clave de esta entidad, y "
         "entre paréntesis de dónde sale: perfil, riesgo, materialidad, hallazgo u observación del "

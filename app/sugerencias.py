@@ -266,12 +266,15 @@ def armar_prompt(
         partes.append("\nRIESGOS YA REGISTRADOS (no los repitas):")
         partes.extend(f"- {compactar(r)[:200]}" for r in existentes[:15])
     partes.append(
-        f"\nSugiere hasta {maximo} riesgos de incorrección material de esta entidad. Para cada uno: "
-        f"descripcion (una oración concreta: qué puede estar mal y en qué cuenta o afirmación); {categoria}; "
+        f"\nSugiere {maximo} riesgos de incorrección material de esta entidad, distintos entre sí y de "
+        "los ya registrados: cada uno en una cuenta o afirmación distinta. Para cada uno: "
+        "descripcion (una oración concreta: qué puede estar mal y en qué cuenta o afirmación; empieza por "
+        f"lo que puede estar mal, sin una fórmula repetida como «Existe riesgo de…»); {categoria}; "
         "impacto y probabilidad de 1 (muy bajo) a 5 (muy alto); justificacion_nivel (una oración: por qué "
         "ese impacto y esa probabilidad, con un dato del proyecto); "
         + (
-            "fuente (la etiqueta del fragmento que lo fundamenta, como F1); "
+            "fuente (la etiqueta del fragmento que lo fundamenta, como F1: el más específico para ese "
+            "riesgo; uno general sobre la valoración de riesgos solo si ninguno trata el tema); "
             if fragmentos
             else "fuente (déjala vacía: no hay fragmentos normativos); "
         )
@@ -279,9 +282,13 @@ def armar_prompt(
         "(una o dos oraciones con tus palabras, sin copiar el texto de arriba: qué dato del proyecto lo "
         "origina, y entre paréntesis de dónde sale: perfil, cuestionario, materialidad, hallazgo u "
         "observación del revisor). Da prioridad a las "
-        "cuentas materiales; no sugieras riesgos de áreas fuera del alcance del encargo. Si el contexto no "
-        "alcanza para fundamentar un riesgo, sugiere menos."
+        "cuentas materiales; no sugieras riesgos de áreas fuera del alcance del encargo. Busca en todo "
+        "el contexto: el perfil, cada cuestionario, el entendimiento de los ciclos, la materialidad, los "
+        f"factores de fraude y los hallazgos suelen originar riesgos distintos. Da menos de {maximo} solo "
+        "si no hay un dato del proyecto que origine otro; nunca inventes datos para completar."
     )
+    # 2026-11-25, víspera de la evaluación con el director: con «Sugiere hasta N… Si el contexto no alcanza,
+    # sugiere menos», Gemini 3.5 Flash-Lite devolvía 2 riesgos de 5 en casos con contexto de sobra.
     return "\n".join(partes)
 
 
