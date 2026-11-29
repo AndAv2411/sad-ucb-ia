@@ -11,6 +11,14 @@ from app.llm import ProveedorNoDisponible, crear_proveedor
 from app.llm.gemini import ProveedorGemini
 
 ESQUEMA = {"type": "object", "properties": {"sugerencias": {"type": "array"}}, "required": ["sugerencias"]}
+# Las esperas entre reintentos se anotan en vez de dormir: las pruebas no tardan, y se puede ver cuánto se
+# esperó.
+ESPERAS: list[float] = []
+
+
+@pytest.fixture(autouse=True)
+def _sin_esperas():
+    ESPERAS.clear()
 
 
 def _proveedor(manejador):
@@ -21,6 +29,7 @@ def _proveedor(manejador):
         temperatura=0.2,
         timeout=5,
         transporte=httpx.MockTransport(manejador),
+        esperar=ESPERAS.append,
     )
 
 
@@ -206,3 +215,71 @@ def test_sin_tope_de_salida_no_lo_manda():
 def test_el_tope_de_salida_por_defecto_llega_al_proveedor():
     proveedor = crear_proveedor(Configuracion(llm_proveedor="gemini", gemini_clave="k"))
     assert proveedor._max_salida == 8192
+
+
+# ── Revisión del 2026-11-29: reintentos ante una falla pasajera de Gemini
+# ─────────────────────────────────────────── El 26/11 la primera consulta del día dio 503 «high demand» y el
+# estudiante lo vio como una falla; reintentar a mano funcionaba. Ahora el servicio reintenta solo, con una
+# espera corta, ante un 5xx o una conexión que no se abrió.
+
+
+def _secuencia(*respuestas):
+    llamadas = []
+
+    def manejador(peticion):
+        llamadas.append(peticion)
+        r = respuestas[min(len(llamadas), len(respuestas)) - 1]
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    return manejador, llamadas
+
+
+@pytest.mark.parametrize("codigo", [500, 502, 503, 504])
+def test_un_5xx_pasajero_se_reintenta_y_la_consulta_sale(codigo):
+    manejador, llamadas = _secuencia(
+        httpx.Response(codigo, json={"error": {"message": "The model is overloaded"}}),
+        _respuesta({"sugerencias": [{"titulo": "ok"}]}),
+    )
+    assert _proveedor(manejador).generar_json("s", "u", ESQUEMA) == {"sugerencias": [{"titulo": "ok"}]}
+    assert len(llamadas) == 2
+    assert len(ESPERAS) == 1
+
+
+def test_si_el_5xx_sigue_se_rinde_despues_de_tres_intentos():
+    manejador, llamadas = _secuencia(httpx.Response(503, json={"error": {"message": "high demand"}}))
+    with pytest.raises(ProveedorNoDisponible, match="503"):
+        _proveedor(manejador).generar_json("s", "u", ESQUEMA)
+    assert len(llamadas) == 3
+    assert ESPERAS == sorted(ESPERAS) and len(ESPERAS) == 2
+
+
+def test_una_conexion_que_no_se_abrio_tambien_se_reintenta():
+    manejador, llamadas = _secuencia(httpx.ConnectError("sin conexión"), _respuesta({"sugerencias": []}))
+    assert _proveedor(manejador).generar_json("s", "u", ESQUEMA) == {"sugerencias": []}
+    assert len(llamadas) == 2
+
+
+@pytest.mark.parametrize("codigo", [400, 401, 403, 404, 429])
+def test_un_4xx_no_se_reintenta(codigo):
+    """Un 429 es la cuota agotada: reintentar al instante solo gasta más. Un 400 o un 403 no cambian solos."""
+    manejador, llamadas = _secuencia(httpx.Response(codigo, json={"error": {"message": "no"}}))
+    with pytest.raises(ProveedorNoDisponible):
+        _proveedor(manejador).generar_json("s", "u", ESQUEMA)
+    assert len(llamadas) == 1
+
+
+def test_un_429_se_anota_como_cuota_agotada():
+    manejador, _ = _secuencia(httpx.Response(429, json={"error": {"message": "Resource has been exhausted"}}))
+    with pytest.raises(ProveedorNoDisponible, match="cuota"):
+        _proveedor(manejador).generar_json("s", "u", ESQUEMA)
+
+
+def test_gemini_tiene_su_propio_tope_de_espera_mas_corto_que_el_del_modelo_local():
+    """240 s es la medida de Ollama en frío; Gemini responde en 4 a 7 s. Con tres intentos, el peor caso tiene
+    que quedar por debajo del tope del backend (5 min)."""
+    config = Configuracion(llm_proveedor="gemini", gemini_clave="k")
+    proveedor = crear_proveedor(config)
+    assert proveedor._http.timeout.read == config.gemini_timeout_segundos
+    assert config.gemini_timeout_segundos * 3 + 10 < 300

@@ -42,18 +42,52 @@ def test_la_fuente_es_la_del_fragmento_y_la_guia_se_cita_por_su_nombre():
     assert s["fuente"] is None
 
 
-def test_lo_que_dice_la_norma_solo_con_normas_de_los_fragmentos():
-    # Una norma que está en un fragmento entregado se queda, aunque el fragmento sea de la guía.
-    assert criterio_respaldado("La NIC 36 exige evaluar el deterioro cada año.", NORMAS)
-    assert criterio_respaldado("Según la NIA 701, se comunican al gobierno.", NORMAS)
-    # Una que no se entregó, no: el campo queda vacío y lo escribe el estudiante.
+def test_lo_que_dice_la_norma_solo_con_normas_del_fragmento_citado():
+    """Revisión del 2026-11-29: antes bastaba con que la norma apareciera en **cualquier** fragmento
+    entregado, y un criterio de la NIC 36 podía salir citado con la NIA 701. Ahora tiene que estar en el
+    fragmento que se cita."""
+    nia_701, guia = NORMAS
+    # La norma está en el fragmento citado (aunque sea la guía, que la menciona): se queda.
+    assert criterio_respaldado("La NIC 36 exige evaluar el deterioro cada año.", [guia])
+    assert criterio_respaldado("Según la NIA 701, se comunican al gobierno.", [nia_701])
+    # Está en otro fragmento, no en el citado: vacío, lo escribe el estudiante.
+    assert criterio_respaldado("La NIC 36 exige evaluar el deterioro cada año.", [nia_701]) is None
+    # No está en ningún fragmento, o no se citó ninguno: vacío.
     assert (
-        criterio_respaldado("La NIIF 15 exige reconocer el ingreso al transferir el control.", NORMAS) is None
+        criterio_respaldado("La NIIF 15 exige reconocer el ingreso al transferir el control.", [guia]) is None
     )
-    assert criterio_respaldado("La NC 3 pide reexpresar en moneda constante.", NORMAS) is None
-    # Sin normas nombradas, la descripción general vale.
-    assert criterio_respaldado("El marco exige medir el inventario al menor valor.", NORMAS)
-    assert criterio_respaldado("", NORMAS) is None
+    assert criterio_respaldado("La NC 3 pide reexpresar en moneda constante.", []) is None
+    # Sin normas nombradas, la descripción general vale, también sin fuente.
+    assert criterio_respaldado("El marco exige medir el inventario al menor valor.", [])
+    assert criterio_respaldado("", [guia]) is None
+
+
+def test_el_criterio_se_compara_con_la_fuente_que_cita_la_sugerencia():
+    """El caso de la revisión, de punta a punta por `depurar`: «La NIC 36 exige…» con la fuente F1 (la NIA
+    701), cuando la NIC 36 solo aparecía en F2. Antes se guardaba así y el estudiante veía un criterio
+    contable citado con la NIA 701."""
+    nic_36 = "La NIC 36 exige evaluar el deterioro del fondo de comercio cada año."
+    [s] = depurar({"sugerencias": [_a(criterio_normativo=nic_36, fuente="F1")]}, NORMAS, [], 3)
+    assert s["criterio_normativo"] is None
+    assert s["fuente"] == "NIA 701"
+    [s] = depurar({"sugerencias": [_a(criterio_normativo=nic_36, fuente="F2")]}, NORMAS, [], 3)
+    assert s["criterio_normativo"] == nic_36
+    # Fuente vacía y una norma nombrada: la regla del prompt («entonces no nombres normas»), ahora en el
+    # código.
+    [s] = depurar({"sugerencias": [_a(criterio_normativo=nic_36, fuente="")]}, NORMAS, [], 3)
+    assert s["criterio_normativo"] is None
+    # Si el modelo escribe la norma en vez de la etiqueta, cuenta el fragmento de esa norma.
+    [s] = depurar(
+        {
+            "sugerencias": [
+                _a(criterio_normativo="La NIA 701 pide describirlos en el informe.", fuente="NIA 701")
+            ]
+        },
+        NORMAS,
+        [],
+        3,
+    )
+    assert s["criterio_normativo"] == "La NIA 701 pide describirlos en el informe."
 
 
 def test_las_normas_solo_de_espana_dejan_el_campo_vacio():

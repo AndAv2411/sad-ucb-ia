@@ -55,7 +55,7 @@ def crear_proveedor(config: Configuracion) -> ProveedorLlm:
             modelo=config.gemini_modelo,
             clave=clave,
             temperatura=config.llm_temperatura,
-            timeout=config.llm_timeout_segundos,
+            timeout=config.gemini_timeout_segundos,
             razonamiento=config.gemini_razonamiento,
             max_salida=config.gemini_max_salida,
         )

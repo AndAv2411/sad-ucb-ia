@@ -63,3 +63,7 @@ class Configuracion(BaseSettings):
     # 0, sin tope.
     gemini_max_salida: int = 8192
     gemini_url: str = "https://generativelanguage.googleapis.com/v1beta"
+    # Tope de cada llamada a Gemini (2026-11-29). El de arriba (240 s) es la medida de Ollama en frío; Gemini
+    # responde en 4 a 7 s. Con dos reintentos y sus esperas, el peor caso (3 × 90 s + 7 s) queda bajo el tope
+    # del backend (5 min).
+    gemini_timeout_segundos: float = 90.0

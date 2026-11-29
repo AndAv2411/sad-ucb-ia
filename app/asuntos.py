@@ -9,8 +9,9 @@ mismas defensas. Lo propio de acá:
   Sirve de modelo de redacción, pero es de otro país: habla de «cuentas anuales», del PGC y del ICAC. El
   prompt pide los términos de Bolivia y prohíbe copiar sus hechos y sus normas locales.
 - **«Lo que dice la norma» se valida sin el modelo**: si nombra una norma (NIA, NIC, NIIF, NC) que no está
-  en ningún fragmento entregado, o una norma solo española, el campo queda vacío y lo escribe el
-  estudiante. Es el mismo principio que la fuente: no mostrar una cita que el sistema no puede respaldar.
+  en el fragmento que cita como fuente (desde el 2026-11-29; antes bastaba con cualquier fragmento), o una
+  norma solo española, el campo queda vacío y lo escribe el estudiante. Es el mismo principio que la
+  fuente: no mostrar una cita que el sistema no puede respaldar.
 - **Una recuperación por rondas de consultas** (`recuperar_variado`). Medido con la base de desarrollo:
   cada riesgo, buscado por su cuenta, encuentra el ejemplo de su área en la guía (contratos a largo plazo a
   0,27; impuestos diferidos a 0,26), pero en un ranking global perdía siempre contra la consulta general,
@@ -35,6 +36,7 @@ from app.sugerencias import (
     _trozos,
     citar_fuente,
     compactar,
+    fragmentos_citados,
     fragmentos_rotulados,
     parecidas,
     raices,
@@ -287,7 +289,8 @@ def depurar(
         if any(parecidas(propias, otra) for otra in vistas):
             continue
         vistas.append(propias)
-        criterio = criterio_respaldado(_campo(s.get("criterio_normativo")), fragmentos)
+        citados = fragmentos_citados(_texto(s.get("fuente")), fragmentos)
+        criterio = criterio_respaldado(_campo(s.get("criterio_normativo")), citados)
         resultado.append(
             {
                 "titulo": titulo,
@@ -323,16 +326,21 @@ def normas_en(texto: str) -> set[str]:
     return {f"{tipo} {int(n)}" for tipo, patron in _NORMAS for n in patron.findall(texto or "")}
 
 
-def criterio_respaldado(texto: str | None, fragmentos: list[FragmentoRecuperado]) -> str | None:
-    """«Lo que dice la norma», solo si las normas que nombra están en los fragmentos entregados y ninguna
-    es de España. Si no, vacío: el estudiante lo escribe. No se corrige a medias: una oración sin su norma
-    cambia de sentido."""
+def criterio_respaldado(texto: str | None, citados: list[FragmentoRecuperado]) -> str | None:
+    """«Lo que dice la norma», solo si las normas que nombra están en el fragmento que la sugerencia cita como
+    fuente (`citados`, ver `fragmentos_citados`) y ninguna es de España. Si no, vacío: el estudiante lo
+    escribe. No se corrige a medias: una oración sin su norma cambia de sentido.
+
+    Hasta el 2026-11-29 se comparaba con **todos** los fragmentos entregados, y un criterio de la NIC 36 podía
+    salir citado con la NIA 701 porque la NIC 36 aparecía en otro fragmento. Sin fuente, un criterio que
+    nombra normas queda vacío (la regla del prompt, «fuente vacía, entonces no nombres normas», hecha
+    cumplir); uno que no nombra ninguna se conserva."""
     if not texto:
         return None
     if _SOLO_ESPANA.search(texto):
         return None
     disponibles: set[str] = set()
-    for f in fragmentos:
+    for f in citados:
         for fuente in (f.contenido, f.nia_referencia, f.titulo):
             disponibles |= normas_en(fuente or "")
     return texto if normas_en(texto) <= disponibles else None

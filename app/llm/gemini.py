@@ -8,6 +8,8 @@ aparezca en los mensajes de error ni en los logs.
 
 import json
 import logging
+import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -15,6 +17,13 @@ import httpx
 from app.llm import ProveedorNoDisponible
 
 log = logging.getLogger("sad_ucb_ia")
+
+# Reintentos ante una falla pasajera (revisión del 2026-11-29). El 26/11 la primera consulta del día dio 503
+# «high demand», y reintentar a mano a los pocos segundos funcionaba. Se reintenta ante un 5xx o una conexión
+# que no llegó a abrirse; nunca ante un 4xx (un 429 es la cuota agotada: reintentar solo gasta más) ni ante un
+# timeout de lectura (la consulta pudo haberse procesado, y esperarla de nuevo duplica la demora).
+REINTENTABLES = {500, 502, 503, 504}
+ESPERAS_ENTRE_INTENTOS = (2.0, 5.0)
 
 
 class ProveedorGemini:
@@ -30,8 +39,10 @@ class ProveedorGemini:
         transporte: httpx.BaseTransport | None = None,
         razonamiento: str = "",
         max_salida: int = 0,
+        esperar: Callable[[float], Any] = time.sleep,
     ):
         self.modelo = modelo
+        self._esperar = esperar
         self._temperatura = temperatura
         # Nivel de razonamiento de los Gemini 3.x («minimal», «low», «medium», «high»); vacío, el del modelo.
         # Flash-Lite viene en «minimal», pensado para extraer datos; sugerir riesgos y procedimientos pide
@@ -61,12 +72,7 @@ class ProveedorGemini:
             cuerpo["generationConfig"]["maxOutputTokens"] = self._max_salida
         if self._razonamiento:
             cuerpo["generationConfig"]["thinkingConfig"] = {"thinkingLevel": self._razonamiento}
-        try:
-            respuesta = self._http.post(f"/models/{self.modelo}:generateContent", json=cuerpo)
-        except httpx.HTTPError as ex:
-            raise ProveedorNoDisponible(f"Gemini no respondió: {ex}") from ex
-        if respuesta.status_code != 200:
-            raise ProveedorNoDisponible(f"Gemini respondió {respuesta.status_code}: {_motivo(respuesta)}")
+        respuesta = self._pedir(cuerpo)
         try:
             datos = respuesta.json()
         except ValueError as ex:
@@ -93,6 +99,31 @@ class ProveedorGemini:
         if not isinstance(resultado, dict):
             raise ProveedorNoDisponible("Gemini devolvió JSON, pero no un objeto")
         return resultado
+
+    def _pedir(self, cuerpo: dict[str, Any]) -> httpx.Response:
+        """La llamada a la API, con hasta dos reintentos ante una falla pasajera (ver REINTENTABLES)."""
+        ruta = f"/models/{self.modelo}:generateContent"
+        for intento in range(len(ESPERAS_ENTRE_INTENTOS) + 1):
+            ultimo = intento == len(ESPERAS_ENTRE_INTENTOS)
+            try:
+                respuesta = self._http.post(ruta, json=cuerpo)
+            except httpx.ConnectError as ex:
+                if ultimo:
+                    raise ProveedorNoDisponible(f"Gemini no respondió: {ex}") from ex
+                log.warning("Gemini: no se pudo conectar (%s); reintento %s", ex, intento + 1)
+            except httpx.HTTPError as ex:
+                raise ProveedorNoDisponible(f"Gemini no respondió: {ex}") from ex
+            else:
+                if respuesta.status_code == 200:
+                    return respuesta
+                motivo = f"Gemini respondió {respuesta.status_code}: {_motivo(respuesta)}"
+                if respuesta.status_code == 429:
+                    raise ProveedorNoDisponible(f"{motivo} (cuota agotada)")
+                if respuesta.status_code not in REINTENTABLES or ultimo:
+                    raise ProveedorNoDisponible(motivo)
+                log.warning("%s; reintento %s", motivo, intento + 1)
+            self._esperar(ESPERAS_ENTRE_INTENTOS[intento])
+        raise AssertionError("inalcanzable")  # el último intento siempre devuelve o lanza
 
     def _registrar_tokens(self, datos: dict[str, Any]) -> None:
         uso = datos.get("usageMetadata") or {}

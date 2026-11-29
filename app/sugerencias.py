@@ -422,6 +422,22 @@ def citar_fuente(valor: str, fragmentos: list[FragmentoRecuperado]) -> str | Non
     return citar(valor, fragmentos)
 
 
+def fragmentos_citados(valor: str, fragmentos: list[FragmentoRecuperado]) -> list[FragmentoRecuperado]:
+    """Los fragmentos a los que apunta la `fuente` de una sugerencia: el de la etiqueta («F2») o, si el modelo
+    escribió una norma o un documento, los que tienen esa fuente. Vacío si no cita nada válido (2026-11-29:
+    para comprobar «lo que dice la norma» contra lo citado, y no contra cualquier fragmento entregado)."""
+    if not valor:
+        return []
+    etiqueta = _ETIQUETA.match(valor.strip())
+    if etiqueta:
+        indice = int(etiqueta.group(1)) - 1
+        return [fragmentos[indice]] if 0 <= indice < len(fragmentos) else []
+    referencia = citar(valor, fragmentos)
+    if not referencia:
+        return []
+    return [f for f in fragmentos if referencia_de(f)[:MAX_REFERENCIA] == referencia]
+
+
 def citar(referencia: str, fragmentos: list[FragmentoRecuperado]) -> str | None:
     """La cita del modelo, solo si corresponde a un fragmento que se le entregó, y en forma canónica.
 

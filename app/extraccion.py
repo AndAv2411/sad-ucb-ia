@@ -2,11 +2,13 @@
 
 import io
 import zipfile
+from xml.etree.ElementTree import ParseError
 
 from docx import Document
+from lxml.etree import XMLSyntaxError
 from openpyxl import load_workbook
-from pypdf import PdfReader
-from pypdf.errors import PdfReadError
+from pypdf import PasswordType, PdfReader
+from pypdf.errors import PyPdfError
 
 from app.errores import DocumentoNoProcesable
 
@@ -24,6 +26,29 @@ FIRMA_OLE2 = b"\xd0\xcf\x11\xe0"
 # Un cuestionario en Excel puede traer hojas enteras de datos. Lo que el modelo de lenguaje llega a leer está
 # acotado de todos modos (ver sugerencias.py); esto solo evita recorrer una planilla gigante.
 MAX_FILAS_EXCEL = 2000
+
+# Topes de lo que un documento ocupa al abrirlo (revisión del 2026-11-29). El de 25 MB del backend es de los
+# bytes comprimidos, y un .docx o un .xlsx es un ZIP: uno de 189 KB llegó a 157 millones de caracteres (una
+# «bomba de descompresión»), y uno de 25 MB habría pedido unos 20 GB de memoria. El tamaño descomprimido se
+# lee del índice del ZIP antes de abrir nada. 100 MB alcanzan de sobra para una norma con imágenes; la norma
+# más larga de la base del piloto (la guía del IFAC, ~2.000 fragmentos) tiene alrededor de un millón de
+# caracteres.
+MAX_DESCOMPRIMIDO = 100 * 1024 * 1024
+MAX_CARACTERES = 5_000_000
+
+# Lo que un archivo dañado puede lanzar al leerlo. Tiene que terminar en un 4xx: el backend toma un 500 como
+# «IA no disponible», y un solo cuestionario así dejaba sin sugerencias de la 4.3 a todo su proyecto.
+ERRORES_DE_LECTURA = (
+    PyPdfError,
+    XMLSyntaxError,
+    ParseError,
+    zipfile.BadZipFile,
+    KeyError,
+    ValueError,
+    TypeError,
+    OSError,
+    RecursionError,
+)
 
 
 def extraer_texto(nombre_archivo: str, contenido: bytes, *, admite_excel: bool = False) -> str:
@@ -46,6 +71,10 @@ def extraer_texto(nombre_archivo: str, contenido: bytes, *, admite_excel: bool =
         admitidos = "PDF, Word (.docx) o Excel (.xlsx)" if admite_excel else "PDF o Word (.docx)"
         raise DocumentoNoProcesable(415, f"La IA solo puede leer documentos {admitidos}.")
 
+    if len(texto) > MAX_CARACTERES:
+        raise DocumentoNoProcesable(
+            413, "El documento tiene demasiado texto para la IA. Divídelo en partes más chicas."
+        )
     if not texto.strip():
         raise DocumentoNoProcesable(
             422,
@@ -57,9 +86,14 @@ def extraer_texto(nombre_archivo: str, contenido: bytes, *, admite_excel: bool =
 
 def _texto_de_zip(contenido: bytes, admite_excel: bool) -> str:
     try:
-        nombres = set(zipfile.ZipFile(io.BytesIO(contenido)).namelist())
-    except zipfile.BadZipFile as ex:
+        partes = zipfile.ZipFile(io.BytesIO(contenido)).infolist()
+    except (zipfile.BadZipFile, ValueError, OSError) as ex:
         raise DocumentoNoProcesable(400, "El archivo está dañado o no se puede leer.") from ex
+    if sum(parte.file_size for parte in partes) > MAX_DESCOMPRIMIDO:
+        raise DocumentoNoProcesable(
+            413, "El documento es demasiado grande al abrirlo. Súbelo sin imágenes o dividido en partes."
+        )
+    nombres = {parte.filename for parte in partes}
     if "xl/workbook.xml" in nombres:
         if not admite_excel:
             raise DocumentoNoProcesable(415, "La IA solo puede leer documentos PDF o Word (.docx).")
@@ -70,27 +104,30 @@ def _texto_de_zip(contenido: bytes, admite_excel: bool) -> str:
 def _texto_de_pdf(contenido: bytes) -> str:
     try:
         lector = PdfReader(io.BytesIO(contenido))
-        if lector.is_encrypted:
+        # Muchas normas vienen cifradas solo con contraseña de propietario (restringe imprimir o copiar): se
+        # abren con la de usuario vacía. Solo se rechaza el PDF que de verdad pide una contraseña para
+        # abrirse.
+        if lector.is_encrypted and lector.decrypt("") == PasswordType.NOT_DECRYPTED:
             raise DocumentoNoProcesable(422, "El PDF está protegido con contraseña. Súbelo sin protección.")
         return "\n\n".join(pagina.extract_text() or "" for pagina in lector.pages)
     except DocumentoNoProcesable:
         raise
-    except (PdfReadError, ValueError, KeyError, TypeError) as ex:
+    except ERRORES_DE_LECTURA as ex:
         raise DocumentoNoProcesable(400, "El PDF está dañado o no se puede leer.") from ex
 
 
 def _texto_de_docx(contenido: bytes) -> str:
     try:
+        # Un ZIP que no es un documento de Word pasa la firma y muere adentro de python-docx; uno con el XML
+        # roto, al leerlo. Los dos son problemas del documento.
         documento = Document(io.BytesIO(contenido))
-    except (zipfile.BadZipFile, KeyError, ValueError) as ex:
-        # Un ZIP que no es un documento de Word: pasa la firma y muere adentro de python-docx.
+        partes = [parrafo.text for parrafo in documento.paragraphs]
+        # Las normas y guías suelen traer cuadros; su texto también cuenta.
+        for tabla in documento.tables:
+            for fila in tabla.rows:
+                partes.append(" | ".join(celda.text.strip() for celda in fila.cells if celda.text.strip()))
+    except ERRORES_DE_LECTURA as ex:
         raise DocumentoNoProcesable(400, "El archivo no es un documento de Word (.docx) válido.") from ex
-
-    partes = [parrafo.text for parrafo in documento.paragraphs]
-    # Las normas y guías suelen traer cuadros; su texto también cuenta.
-    for tabla in documento.tables:
-        for fila in tabla.rows:
-            partes.append(" | ".join(celda.text.strip() for celda in fila.cells if celda.text.strip()))
     return "\n\n".join(partes)
 
 
@@ -99,10 +136,12 @@ def _texto_de_xlsx(contenido: bytes) -> str:
     comentario, y así el modelo lee cada respuesta junto a su pregunta."""
     try:
         libro = load_workbook(io.BytesIO(contenido), read_only=True, data_only=True)
-    except (zipfile.BadZipFile, KeyError, ValueError, OSError) as ex:
+    except ERRORES_DE_LECTURA as ex:
         raise DocumentoNoProcesable(400, "El archivo no es un Excel (.xlsx) válido.") from ex
     partes: list[str] = []
     try:
+        # En modo de solo lectura las hojas se leen recién al recorrerlas: una hoja rota falla acá, no al
+        # abrir.
         for hoja in libro.worksheets:
             filas = []
             for i, fila in enumerate(hoja.iter_rows(values_only=True)):
@@ -113,6 +152,8 @@ def _texto_de_xlsx(contenido: bytes) -> str:
                     filas.append(" | ".join(celdas))
             if filas:
                 partes.append(f"[{hoja.title}]\n" + "\n".join(filas))
+    except ERRORES_DE_LECTURA as ex:
+        raise DocumentoNoProcesable(400, "El archivo no es un Excel (.xlsx) válido.") from ex
     finally:
         libro.close()
     return "\n\n".join(partes)
