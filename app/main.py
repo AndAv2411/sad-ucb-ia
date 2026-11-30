@@ -13,7 +13,7 @@ from typing import Annotated, Any
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 
-from app import asuntos, procedimientos
+from app import asuntos, preguntas, procedimientos
 from app import contexto as contexto_proyecto
 from app.config import Configuracion
 from app.embeddings import Embebedor, EmbebedorFastembed
@@ -115,6 +115,22 @@ class SolicitudSugerirAsuntosClave(BaseModel):
     contexto: contexto_proyecto.ContextoProyecto | None = None
     # Documentos de la base que esta sugerencia no consulta (2026-10-09): los que el administrador limitó a
     # otros usos.
+    excluir_documentos: list[int] = Field(default_factory=list, max_length=1000)
+
+
+class SolicitudSugerirPreguntasControl(BaseModel):
+    """Preguntas del cuestionario de control interno de la 3.1 (2026-11-30). Sin ciclo, son de la entidad en
+    su conjunto. Todo llega enmascarado desde el backend."""
+
+    proyecto_id: int
+    perfil_entidad: PerfilEntidad = PerfilEntidad()
+    ciclo: str | None = Field(default=None, max_length=200)
+    # Narrativa del proceso y prueba de recorrido del ciclo (3.2, V70 del backend), si ya están.
+    entendimiento: str | None = Field(default=None, max_length=20_000)
+    preguntas_existentes: list[str] = Field(default_factory=list, max_length=500)
+    maximo: int = Field(default=5, ge=1, le=8)
+    top_k: int = Field(default=6, ge=1, le=10)
+    contexto: contexto_proyecto.ContextoProyecto | None = None
     excluir_documentos: list[int] = Field(default_factory=list, max_length=1000)
 
 
@@ -391,6 +407,74 @@ def crear_app(
         sugerencias = asuntos.depurar(respuesta, fragmentos, solicitud.asuntos_existentes, solicitud.maximo)
         log.info(
             "Proyecto %s: %s asuntos clave sugeridos (%s fragmentos, %s)",
+            solicitud.proyecto_id,
+            len(sugerencias),
+            len(fragmentos),
+            respaldo,
+        )
+        return {
+            "sugerencias": sugerencias,
+            "fragmentos": [
+                {
+                    "documento_id": f.documento_id,
+                    "referencia": referencia_de(f),
+                    "distancia": round(f.distancia, 4),
+                }
+                for f in fragmentos
+            ],
+            "contexto_recortado": secciones_recortadas,
+            "respaldo": respaldo,
+            "modelo": f"{llm.nombre}/{llm.modelo}",
+            "prompt_usado": f"{instrucciones}\n\n{usuario}",
+            "respuesta_modelo": respuesta,
+        }
+
+    @app.post("/ia/sugerir-preguntas-control")
+    def sugerir_preguntas_control(
+        solicitud: SolicitudSugerirPreguntasControl, request: Request
+    ) -> dict[str, Any]:
+        """Preguntas para el cuestionario de control interno de la 3.1 (2026-11-30). Como los puntos del
+        candado, **no guarda nada**, responde también sin base (`respaldo`) y da 503 sin modelo. Detalle en
+        app/preguntas.py."""
+        llm = _llm_o_503(request)
+        repositorio: Repositorio = request.app.state.repositorio
+        perfil = texto_del_perfil(solicitud.perfil_entidad.model_dump())[:MAX_CARACTERES_PERFIL]
+        entendimiento = solicitud.entendimiento or ""
+        fragmentos, respaldo = _recuperar_con_respaldo(
+            request,
+            lambda: preguntas.recuperar_para(
+                repositorio,
+                request.app.state.embebedor,
+                solicitud.ciclo,
+                perfil,
+                entendimiento,
+                solicitud.top_k,
+                contexto_proyecto.consultas(solicitud.contexto),
+                solicitud.excluir_documentos,
+            ),
+            solicitud.excluir_documentos,
+        )
+        secciones, secciones_recortadas = contexto_proyecto.secciones(solicitud.contexto)
+        usuario = preguntas.armar_prompt(
+            solicitud.ciclo,
+            perfil,
+            entendimiento,
+            fragmentos,
+            solicitud.preguntas_existentes,
+            solicitud.maximo,
+            secciones,
+        )
+        instrucciones = preguntas.sistema(fragmentos)
+        try:
+            respuesta = llm.generar_json(instrucciones, usuario, preguntas.esquema(solicitud.maximo))
+        except ProveedorNoDisponible as ex:
+            log.warning("Preguntas de control del proyecto %s: %s", solicitud.proyecto_id, ex)
+            raise HTTPException(status_code=503, detail="El modelo de lenguaje no respondió.") from ex
+        sugerencias = preguntas.depurar(
+            respuesta, fragmentos, solicitud.preguntas_existentes, solicitud.maximo
+        )
+        log.info(
+            "Proyecto %s: %s preguntas de control sugeridas (%s fragmentos, %s)",
             solicitud.proyecto_id,
             len(sugerencias),
             len(fragmentos),

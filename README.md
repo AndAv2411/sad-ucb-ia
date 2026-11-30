@@ -38,6 +38,7 @@ lo que dependa de la IA y todo lo demás sigue igual (degradación elegante).
 | `POST /ia/sugerir-riesgos` | Riesgos de incorrección material para la matriz de la 4.3 (`app/sugerencias.py`). |
 | `POST /ia/sugerir-asuntos-clave` | Asuntos clave de auditoría para la 5.1 (`app/asuntos.py`). |
 | `POST /ia/sugerir-procedimientos` | Procedimientos del programa de auditoría de la 5.3 para los riesgos de la 4.3 (`app/procedimientos.py`). |
+| `POST /ia/sugerir-preguntas-control` | Preguntas para el cuestionario de control interno de la 3.1, por ciclo o de la entidad (`app/preguntas.py`). |
 | `GET /health` | Estado del servicio, del modelo de embeddings y del modelo de lenguaje. |
 
 Ninguna sugerencia se guarda: el servicio responde y el backend registra la consulta. El usuario decide qué
@@ -157,7 +158,7 @@ uv run pytest -m "not integracion and not ollama"   # unitarios: sin base ni mod
 uv run pytest                                       # todos: los de integración se saltan si falta algo
 ```
 
-**212 tests** (203 unitarios y 9 de integración). Los de integración crean un documento de prueba en la base real y
+**229 tests** (220 unitarios y 9 de integración). Los de integración crean un documento de prueba en la base real y
 lo borran.
 
 **CI** (`.github/workflows/ci.yaml`, en cada push y PR a `main`): `uv sync --locked`, `ruff check`,

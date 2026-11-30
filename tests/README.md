@@ -4,7 +4,7 @@ Separadas por tipo. `conftest.py`, en esta carpeta, tiene los dobles y utilidade
 
 | Carpeta | Tipo | Qué prueba |
 |---|---|---|
-| `unitarias/` | Unitarias | 10 archivos. Sin base de datos ni modelos, con dobles (`RepositorioFalso`, `EmbebedorFalso`, los clientes de Ollama y Gemini con respuestas fijas): la API, la extracción de texto de PDF, Word y Excel, la fragmentación, el contexto que se arma para el modelo y las sugerencias de riesgos, procedimientos y asuntos clave (lo que se acepta, se descarta o se cita). |
+| `unitarias/` | Unitarias | 11 archivos. Sin base de datos ni modelos, con dobles (`RepositorioFalso`, `EmbebedorFalso`, los clientes de Ollama y Gemini con respuestas fijas): la API, la extracción de texto de PDF, Word y Excel, la fragmentación, el contexto que se arma para el modelo y las sugerencias de riesgos, procedimientos, asuntos clave y preguntas de control interno (lo que se acepta, se descarta o se cita). |
 | `integracion/` | Integración | `test_integracion.py`: con PostgreSQL + pgvector y Ollama de verdad (marcas `integracion` y `ollama`); se saltan si no están. |
 
 ```
