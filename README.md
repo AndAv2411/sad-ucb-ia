@@ -121,9 +121,14 @@ Variables con prefijo `SAD_UCB_IA_` (`app/config.py`):
 | `GEMINI_MODELO` / `GEMINI_RAZONAMIENTO` | `gemini-3.5-flash-lite` / `low` |
 | `GEMINI_MAX_SALIDA` / `GEMINI_TIMEOUT_SEGUNDOS` | 8.192 tokens / 90 s por llamada |
 
-**Sin autenticación, todavía.** Ningún endpoint pide credenciales. El servicio tiene que escuchar solo donde lo
-alcance el backend (en local, `127.0.0.1`). Antes de desplegarlo en Cloud Run hace falta un token compartido con el
-backend o IAM con ingreso interno.
+| `TOKEN` | vacío: no se piden credenciales (solo en local, escuchando en `127.0.0.1`) |
+| `DOCUMENTACION` | `false`: `/docs`, `/redoc` y `/openapi.json` apagados |
+
+**Acceso** (revisión del 2026-11-29, `app/guardia.py`). Con `SAD_UCB_IA_TOKEN`, toda petición salvo `/health` tiene
+que traer `Authorization: Bearer <token>` (401 si no); el backend lo manda con `SAD_UCB_IA_TOKEN`, el mismo valor. Sin
+token el servicio atiende a cualquiera y lo avisa al arrancar: **en Cloud Run el token es obligatorio**, desde Secret
+Manager en los dos servicios. Ninguna petición puede pasar de 26 MB (el documento más grande, 25 MB, y 1 MB de margen):
+413 por el `Content-Length` o al pasarse mientras llega por partes.
 
 ## Rendimiento (RNF-02)
 
@@ -158,7 +163,7 @@ uv run pytest -m "not integracion and not ollama"   # unitarios: sin base ni mod
 uv run pytest                                       # todos: los de integración se saltan si falta algo
 ```
 
-**229 tests** (220 unitarios y 9 de integración). Los de integración crean un documento de prueba en la base real y
+**247 tests** (238 unitarios y 9 de integración). Los de integración crean un documento de prueba en la base real y
 lo borran.
 
 **CI** (`.github/workflows/ci.yaml`, en cada push y PR a `main`): `uv sync --locked`, `ruff check`,

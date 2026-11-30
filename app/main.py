@@ -20,6 +20,7 @@ from app.embeddings import Embebedor, EmbebedorFastembed
 from app.errores import DocumentoInexistente, DocumentoNoProcesable
 from app.extraccion import extraer_texto
 from app.fragmentacion import fragmentar, titulo_de
+from app.guardia import Guardia
 from app.llm import ProveedorLlm, ProveedorNoDisponible, crear_proveedor
 from app.repositorio import Repositorio, RepositorioPostgres
 from app.sugerencias import (
@@ -176,7 +177,21 @@ def crear_app(
             threading.Thread(target=_precargar, args=(app.state.llm,), daemon=True).start()
         yield
 
-    app = FastAPI(title="SAD-UCB · servicio de IA", lifespan=ciclo_de_vida)
+    documentacion = config.documentacion
+    app = FastAPI(
+        title="SAD-UCB · servicio de IA",
+        lifespan=ciclo_de_vida,
+        docs_url="/docs" if documentacion else None,
+        redoc_url="/redoc" if documentacion else None,
+        openapi_url="/openapi.json" if documentacion else None,
+    )
+    token = config.token.get_secret_value().strip()
+    if not token:
+        log.warning(
+            "Sin SAD_UCB_IA_TOKEN: el servicio atiende a cualquiera que lo alcance. Solo para desarrollo "
+            "local, escuchando en 127.0.0.1; en Cloud Run el token es obligatorio."
+        )
+    app.add_middleware(Guardia, token=token, max_cuerpo_bytes=config.max_cuerpo_bytes)
 
     @app.post("/ia/documentos/{documento_id}")
     def indexar_documento(

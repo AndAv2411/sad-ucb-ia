@@ -27,6 +27,21 @@ class Configuracion(BaseSettings):
     # --- Documentos ---
     max_tamano_bytes: int = 25 * 1024 * 1024  # el mismo tope que el backend para cualquier archivo
 
+    # --- Acceso (revisión del 2026-11-29, hallazgos #1, #13 y #14; ver app/guardia.py) ---
+    # Token compartido con el backend (sad-ucb.ia.token allá). Vacío, el servicio no pide credenciales: solo
+    # para desarrollo local escuchando en 127.0.0.1. En Cloud Run, de Secret Manager, el mismo valor en los
+    # dos servicios.
+    token: SecretStr = SecretStr("")
+    # Swagger (/docs, /redoc) y /openapi.json: apagados, como en el backend fuera del perfil dev. Le entregan
+    # a cualquiera el mapa de la API; se encienden a propósito para desarrollar.
+    documentacion: bool = False
+
+    @property
+    def max_cuerpo_bytes(self) -> int:
+        """El documento más grande que se admite, más 1 MB para el resto del multipart (nombre, título,
+        bordes). Los JSON de las sugerencias quedan muy por debajo."""
+        return self.max_tamano_bytes + 1024 * 1024
+
     # --- Modelo de lenguaje ---
     # "ollama" para la demostración local y "gemini" para el despliegue final; el proveedor es intercambiable
     # sin tocar el resto del servicio.
